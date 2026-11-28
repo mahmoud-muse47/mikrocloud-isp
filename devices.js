@@ -263,11 +263,26 @@ ${kv('Credentials', d.cred_enc ? `${d.cred_user} / ******** (${t('encrypted')})`
   const tooMany = (k, max) => { const n = Date.now(), a = (hits.get(k) || []).filter((x) => n - x < 60000); a.push(n); hits.set(k, a); if (hits.size > 5000) { for (const [k2, v2] of hits) if (!v2.length || n - v2[v2.length - 1] > 60000) hits.delete(k2); if (hits.size > 5000) hits.clear(); } return a.length > max; };
   const MACRE = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/;
   const txt = (v, m) => String(v || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, m);
+  const UBNT_OUI = ['68:D7:9A', 'F4:E2:C6']; // Ubiquiti, per the IEEE registry
+  // Best-effort class from what a neighbor reports (platform text, identity, MAC vendor). Heuristic, shown as auto-discovered and editable.
+  function classify(plat, name, mac) {
+    const s = `${plat || ''} ${name || ''}`;
+    const ubnt = /ubnt|ubiquiti|airmax|powerbeam|nanobeam|nanostation|litebeam|rocket|airgrid|loco|unifi|edgeswitch|edgerouter/i.test(s) || UBNT_OUI.includes(String(mac || '').slice(0, 8).toUpperCase());
+    const mt = /mikrotik|routeros|routerboard/i.test(s) || /^(rb|ccr|crs|css|hex|hap|cap|wap|map|ltap|sxt|netbox|netmetal|basebox|lhg|dynadish|disc|qrt|metal|cube|knot|ldf)/i.test(String(name || '').trim());
+    let cat = 'other';
+    if (/switch|\bcss|\bcrs|edgeswitch|poe/i.test(s)) cat = 'switch';
+    else if (/powerbeam|nanobeam|nanostation|litebeam|sxt|lhg|dynadish|airgrid|cpe|loco|\bpbe\b|\bnbe\b|\bnsm\b|\blbe\b/i.test(s)) cat = 'cpe';
+    else if (/unifi|\buap|\bcap\b|wap|\bap\b|access ?point|rocket|\bmap\b|hap ?ac|ltap/i.test(s)) cat = 'ap';
+    else if (/edgerouter|router|\bhex\b|\brb\d|ccr|routerboard/i.test(s) || (mt && !ubnt)) cat = 'secondary_router';
+    else if (ubnt) cat = 'cpe';
+    return { cat, maker: ubnt && !mt ? 'Ubiquiti' : mt ? 'MikroTik' : '' };
+  }
   function upsert(cid, o, live) {
     const mac = o.mac && MACRE.test(o.mac) ? o.mac.toUpperCase() : '';
     let d = mac ? q1('SELECT * FROM devices WHERE company_id=? AND mac=?', cid, mac) : q1("SELECT * FROM devices WHERE company_id=? AND name=? AND mac=''", cid, o.name);
     const ts = nowSql();
     if (d) {
+      if (!live && d.protocol === 'discovered' && d.category === 'other' && o.cat && o.cat !== 'other') run('UPDATE devices SET category=?, manufacturer=? WHERE id=?', o.cat, o.maker || d.manufacturer, d.id);
       run(`UPDATE devices SET model=?, firmware=?, serial=?, ip=?${live ? ', last_ok=?, last_check=?, fails=0' : ''} WHERE id=?`, ...[o.model || d.model, o.firmware || d.firmware, o.serial || d.serial, o.ip || d.ip, ...(live ? [ts, ts] : []), d.id]);
       return d.id;
     }
@@ -275,7 +290,7 @@ ${kv('Credentials', d.cred_enc ? `${d.cred_user} / ******** (${t('encrypted')})`
     if (P.checkLimit(cid, 'max_devices') || (ROUTER_CATS.includes(cat) && P.checkLimit(cid, 'max_routers')) || (AP_CATS.includes(cat) && P.checkLimit(cid, 'max_aps'))) return null;
     const hbt = crypto.randomBytes(20).toString('hex');
     const id = run(`INSERT INTO devices(company_id,name,category,manufacturer,model,mac,ip,serial,firmware,protocol,notes,hb_interval,hb_token,last_ok,last_check) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-      cid, o.name || mac || 'MikroTik', cat, 'MikroTik', o.model || '', mac, o.ip || '', o.serial || '', o.firmware || '', live ? 'heartbeat' : 'discovered', live ? 'auto-registered' : 'auto-discovered as neighbor', 5, hbt, live ? ts : null, live ? ts : null).lastInsertRowid;
+      cid, o.name || mac || 'MikroTik', cat, o.maker !== undefined ? (o.maker || '') : 'MikroTik', o.model || '', mac, o.ip || '', o.serial || '', o.firmware || '', live ? 'heartbeat' : 'discovered', live ? 'auto-registered' : 'auto-discovered as neighbor', 5, hbt, live ? ts : null, live ? ts : null).lastInsertRowid;
     return id;
   }
   // The router calls this (POST, text/plain key=value lines). The token resolves the client server-side.
@@ -303,9 +318,9 @@ ${kv('Credentials', d.cred_enc ? `${d.cred_user} / ******** (${t('encrypted')})`
       const [nm, nid, plat, addr] = rec.split('|');
       if (!nm || !MACRE.test(nm.trim())) continue;
       const m = nm.trim().toUpperCase(); if (m === (mac || '').toUpperCase()) continue;
-      const pl = txt(plat, 40), cat = /switch|css/i.test(pl) ? 'switch' : /cap|wap|ap/i.test(pl) && /mikrotik/i.test(pl) ? 'ap' : /mikrotik/i.test(pl) ? 'secondary_router' : 'other';
+      const pl = txt(plat, 40), cl = classify(pl, txt(nid, 80), m), cat = cl.cat;
       const ip = IPV4.test((addr || '').trim()) ? addr.trim() : '';
-      if (upsert(cid, { name: txt(nid, 80) || m, mac: m, ip, model: pl, cat }, false) !== null) { added++; nbSeen.push([m, txt(nid, 80), pl, ip].join('|')); }
+      if (upsert(cid, { name: txt(nid, 80) || m, mac: m, ip, model: pl, cat, maker: cl.maker }, false) !== null) { added++; nbSeen.push([m, txt(nid, 80), pl, ip].join('|')); }
     }
     // Polls are not logged. The static device and neighbour info is logged once, and again only when it changes.
     const sig = crypto.createHash('sha256').update(JSON.stringify([self.name, self.model, self.firmware, self.serial, self.mac, self.ip, nbSeen.sort()])).digest('hex');

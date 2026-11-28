@@ -39,8 +39,7 @@ const { isCloudflare } = require('./cfip');
 function createApp(db, opts = {}) {
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', opts.trustProxy ? 1 : false);
-  app.use((req, res, next) => { const h = opts.trustProxy && isCloudflare(req.ip) && req.headers['cf-connecting-ip']; if (h && /^[0-9a-fA-F:.]{3,45}$/.test(h)) Object.defineProperty(req, 'ip', { value: h }); next(); });
+  app.set('trust proxy', opts.trustProxy ? (ip) => isCloudflare(ip) || /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1$|fc|fd)/i.test(String(ip).replace(/^::ffff:/i, '')) : false);
   const PT = makePortal({ secureCookies: opts.secureCookies });
   PT.bind(db);
   app.use(PT.hostGuard);
