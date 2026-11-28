@@ -5,20 +5,22 @@ const { esc, page, csrfField } = require('./views');
 
 const NAME = /^[A-Za-z0-9._@-]{1,64}$/;
 const RATE = /^\d{1,6}[kM]\/\d{1,6}[kM]$/;
+const HSPASS = /^[A-Za-z0-9._@#!%+=~*-]{4,40}$/;
 const MACRE = /^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$/;
 // kind -> [label, RouterOS menu, id-property, [[column, routeros property]...]]  (comment is always last)
 const KINDS = {
   ppp_secret: ['PPPoE users', '/ppp secret', [['name', 'name'], ['profile', 'profile'], ['service', 'service'], ['disabled', 'disabled'], ['address', 'remote-address'], ['comment', 'comment']]],
   ppp_active: ['PPPoE sessions', '/ppp active', [['name', 'name'], ['address', 'address'], ['mac', 'caller-id'], ['uptime', 'uptime'], ['service', 'service']]],
   hs_user: ['Hotspot users', '/ip hotspot user', [['name', 'name'], ['profile', 'profile'], ['disabled', 'disabled'], ['uptime', 'uptime'], ['comment', 'comment']]],
+  hs_profile: ['Hotspot profiles', '/ip hotspot user profile', [['name', 'name'], ['service', 'rate-limit'], ['comment', 'comment']]],
   hs_active: ['Hotspot sessions', '/ip hotspot active', [['name', 'user'], ['address', 'address'], ['mac', 'mac-address'], ['uptime', 'uptime']]],
   um_user: ['User Manager users', '/user-manager user', [['name', 'name'], ['disabled', 'disabled'], ['comment', 'comment']]],
   um_session: ['User Manager sessions', '/user-manager session', [['name', 'user'], ['address', 'user-ip'], ['mac', 'calling-station-id'], ['service', 'active']]],
   ppp_profile: ['PPP profiles', '/ppp profile', [['name', 'name'], ['service', 'rate-limit'], ['comment', 'comment']]],
   dhcp: ['DHCP leases', '/ip dhcp-server lease', [['address', 'address'], ['mac', 'mac-address'], ['name', 'host-name'], ['service', 'status'], ['comment', 'comment']]],
 };
-const ACTIONS = { ppp_disable: 'ppp_secret', ppp_enable: 'ppp_secret', ppp_kick: 'ppp_active', ppp_profile: 'ppp_secret', hs_disable: 'hs_user', hs_enable: 'hs_user', hs_kick: 'hs_active', prof_set: 'ppp_profile' };
-const ACTION_LABEL = { ppp_disable: 'Disable PPPoE user', ppp_enable: 'Enable PPPoE user', ppp_kick: 'Disconnect PPPoE session', ppp_profile: 'Change PPPoE profile', hs_disable: 'Disable hotspot user', hs_enable: 'Enable hotspot user', hs_kick: 'Disconnect hotspot session', prof_set: 'Create or update speed profile' };
+const ACTIONS = { ppp_disable: 'ppp_secret', ppp_enable: 'ppp_secret', ppp_kick: 'ppp_active', ppp_profile: 'ppp_secret', hs_disable: 'hs_user', hs_enable: 'hs_user', hs_kick: 'hs_active', hs_add: 'hs_user', prof_set: 'ppp_profile' };
+const ACTION_LABEL = { ppp_disable: 'Disable PPPoE user', ppp_enable: 'Enable PPPoE user', ppp_kick: 'Disconnect PPPoE session', ppp_profile: 'Change PPPoE profile', hs_disable: 'Disable hotspot user', hs_enable: 'Enable hotspot user', hs_kick: 'Disconnect hotspot session', hs_add: 'Create or update hotspot user', prof_set: 'Create or update speed profile' };
 const clean = (v, m) => String(v ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, m);
 const publicBase = (req) => (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || 'https://' + req.get('host')).replace(/\/+$/, '').replace(/^http:\/\//, 'https://');
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -93,6 +95,7 @@ $say m="FAILED: could not register with MikroCloud."
 :if ($act="ppp_kick") do={/ppp active remove [find name=$nm]}
 :if ($act="ppp_profile") do={/ppp secret set [find name=$nm] profile=$arg; /ppp active remove [find name=$nm]}
 :if ($act="hs_disable") do={/ip hotspot user set [find name=$nm] disabled=yes; /ip hotspot active remove [find user=$nm]}
+:if ($act="hs_add") do={:local q [:find $arg "|"]; :local pf [:pick $arg 0 $q]; :local pw [:pick $arg ($q+1) [:len $arg]]; :if ($pf="") do={:set pf "default"}; :local f [/ip hotspot user find name=$nm]; :if ([:len $f]=0) do={/ip hotspot user add name=$nm password=$pw profile=$pf} else={/ip hotspot user set $f password=$pw profile=$pf disabled=no}}
 :if ($act="hs_enable") do={/ip hotspot user set [find name=$nm] disabled=no}
 :if ($act="prof_set") do={:local f [/ppp profile find name=$nm]; :if ([:len $f]=0) do={/ppp profile add name=$nm rate-limit=$arg comment="mikrocloud"} else={/ppp profile set $f rate-limit=$arg}}
 :if ($act="hs_kick") do={/ip hotspot active remove [find user=$nm]}
@@ -126,6 +129,8 @@ const rtStatus = (lastOk) => {
 
 function init(h, P, shared) {
   const { app, q, q1, run, audit, ctx, go, needAdmin, nav, deny } = h;
+  const enc = h.S.enc, dec = h.S.dec;
+  const HSARG = (pf, pw) => (pf === '' || NAME.test(pf)) && HSPASS.test(pw);
   const hits = new Map();
   const tooMany = (k, max) => { const n = Date.now(), a = (hits.get(k) || []).filter((x) => n - x < 60000); a.push(n); hits.set(k, a); if (hits.size > 5000) { for (const [k2, v2] of hits) if (!v2.length || n - v2[v2.length - 1] > 60000) hits.delete(k2); if (hits.size > 5000) hits.clear(); } return a.length > max; };
   const parseKV = (body) => { const kv = {}, rs = []; for (const line of String(body || '').split(/\r?\n/).slice(0, 80)) { const k = line.indexOf('='); if (k < 1) continue; const key = line.slice(0, k).trim(), v = line.slice(k + 1); if (key === 'r' || key === 'a') rs.push(v); else if (!(key in kv)) kv[key] = v; } return { kv, rs }; };
@@ -189,9 +194,12 @@ function init(h, P, shared) {
     const rows = q("SELECT * FROM router_cmds WHERE company_id=? AND device_id=? AND status='queued' ORDER BY id LIMIT 10", a.co.id, a.d.id);
     const out = [];
     for (const c of rows) {
-      if (!ACTIONS[c.action] || !NAME.test(c.target) || (c.arg && !(c.action === 'prof_set' ? RATE : NAME).test(c.arg))) { run("UPDATE router_cmds SET status='failed', result='rejected', done_at=datetime('now') WHERE id=?", c.id); continue; }
+      let wire = c.arg;
+      if (c.action === 'hs_add') { try { const i = String(c.arg || '').indexOf('|'), pw = i > 0 || i === 0 ? dec(String(c.arg).slice(i + 1)) : ''; wire = HSARG(String(c.arg).slice(0, i), pw) ? String(c.arg).slice(0, i) + '|' + pw : null; } catch { wire = null; } }
+      if (c.action === 'hs_add' && !HSARG(String(c.arg || '').split('|')[0], wire ? String(wire).slice(String(wire).indexOf('|') + 1) : '')) run('UPDATE router_cmds SET arg=? WHERE id=?', String(c.arg || '').split('|')[0], c.id);
+      if (!ACTIONS[c.action] || !NAME.test(c.target) || wire === null || (c.action !== 'hs_add' && c.arg && !(c.action === 'prof_set' ? RATE : NAME).test(c.arg))) { run("UPDATE router_cmds SET status='failed', result='rejected', done_at=datetime('now') WHERE id=?", c.id); continue; }
       run("UPDATE router_cmds SET status='sent', sent_at=datetime('now') WHERE id=?", c.id);
-      out.push(`${c.id}|${c.action}|${c.target}|${c.arg || ''}`);
+      out.push(`${c.id}|${c.action}|${c.target}|${wire || ''}`);
     }
     run("UPDATE devices SET last_ok=datetime('now'), last_check=datetime('now'), fails=0 WHERE id=?", a.d.id);
     res.type('text').send(out.join(','));
@@ -200,6 +208,8 @@ function init(h, P, shared) {
     const a = auth(req, res); if (!a) return;
     for (const l of a.rs.slice(0, 20)) {
       const [id, ok] = l.split('|'); if (!/^\d{1,9}$/.test(id || '')) continue;
+      const hc = q1("SELECT arg FROM router_cmds WHERE id=? AND action='hs_add' AND company_id=?", Number(id), a.co.id);
+      if (hc) run('UPDATE router_cmds SET arg=? WHERE id=?', String(hc.arg).split('|')[0], Number(id)); // the password is wiped as soon as the router answered
       run("UPDATE router_cmds SET status=?, result=?, done_at=datetime('now') WHERE id=? AND company_id=? AND device_id=? AND status='sent'", ok === '1' ? 'done' : 'failed', ok === '1' ? 'ok' : 'router error', Number(id), a.co.id, a.d.id);
     }
     res.type('text').send('ok');
@@ -260,7 +270,7 @@ function init(h, P, shared) {
     const tabs = TABS.map(([k, l]) => `<a class="btn ${k === kind ? '' : 'sec'}" style="${k === kind ? 'color:#fff' : ''}" href="/app/network/router-users?kind=${k}${did ? '&device=' + did : ''}">${t(l)}</a>`).join(' ');
     const rsel = `<form method="get" style="display:inline"><input type="hidden" name="kind" value="${kind}"><select name="device" onchange="this.form.submit()"><option value="">${t('All routers')}</option>${rs.map((r) => `<option value="${r.id}" ${r.id === did ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></form>`;
     const canAct = ['ppp_secret', 'hs_user'].includes(kind);
-    const body = `<div class="card">${tabs} ${rsel}<p class="mut">${t('Read from the router every 5 minutes. Passwords are never read or stored. Actions are queued and the router runs them within a minute.')}</p></div>
+    const body = `<div class="card">${tabs} ${rsel} <a class="btn" style="color:#fff" href="/app/network/hotspot-new">${t('Add hotspot user')}</a><p class="mut">${t('Read from the router every 5 minutes. Passwords are never read or stored. Actions are queued and the router runs them within a minute.')}</p></div>
 <div class="card tbl"><table><tr><th>${t('Router')}</th><th>${t('Name')}</th><th>${t('Profile')}</th><th>${t('Address')}</th><th>${t('MAC address')}</th><th>${t('Status')}</th><th>${t('Subscriber')}</th><th>${t('Comment')}</th>${canAct ? `<th>${t('Actions')}</th>` : ''}</tr>
 ${rows.map((r) => { const on = act[kind] && act[kind].has(`${r.device_id}:${r.name}`), s = subs[(r.name || '').toLowerCase()]; return `<tr><td>${esc(r.router)}</td><td>${esc(r.name)}</td><td>${esc(r.profile)}</td><td>${esc(r.address)}</td><td>${esc(r.mac)}</td><td>${r.disabled ? t('Disabled') : kind === 'dhcp' ? esc(r.service) : on ? '<b style="color:#16a34a">' + t('Online') + '</b>' : t('Offline')}</td><td>${s ? `<a href="/app/customers/${s.id}">${esc(s.full_name)}</a>` : '-'}</td><td>${esc(r.comment)}</td>${canAct ? `<td>${kind === 'ppp_secret' ? (r.disabled ? btn(r, 'ppp_enable', 'Enable') : btn(r, 'ppp_disable', 'Disable')) + (on ? btn(r, 'ppp_kick', 'Disconnect') : '') : (r.disabled ? btn(r, 'hs_enable', 'Enable') : btn(r, 'hs_disable', 'Disable'))}</td>` : ''}</tr>`; }).join('') || `<tr><td colspan="9" class="mut">${t('No data yet. Paste the connection script from Device Discovery into your MikroTik.')}</td></tr>`}</table></div>`;
     res.set('Cache-Control', 'no-store'); res.send(wrap(req, 'Router Users', body));
@@ -281,6 +291,22 @@ ${rows.map((r) => { const on = act[kind] && act[kind].has(`${r.device_id}:${r.na
     if (q1("SELECT COUNT(*) AS n FROM router_cmds WHERE company_id=? AND status IN ('queued','sent')", cid).n >= 50) return go(res, '/app/network/commands', 'err', t('Too many pending commands'));
     run('INSERT INTO router_cmds(company_id,device_id,action,target,arg,created_by) VALUES(?,?,?,?,?,?)', cid, it.device_id, action, it.name, arg, req.user.username);
     audit(req, 'router_command', `${action} ${it.name}`);
+    go(res, '/app/network/commands', 'ok', t('Command queued'));
+  });
+  app.get('/app/network/hotspot-new', needAdmin, gate, (req, res) => {
+    const t = req.i.t, c = ctx(req), cid = req.user.company_id, rs = routers(cid).filter((r) => q1("SELECT 1 AS x FROM devices WHERE id=? AND protocol='heartbeat'", r.id));
+    const profs = [...new Set(q("SELECT name FROM router_items WHERE company_id=? AND kind='hs_profile' ORDER BY name", cid).map((r) => r.name))];
+    res.set('Cache-Control', 'no-store');
+    res.send(wrap(req, 'Add hotspot user', `<div class="card"><h3>${t('Add hotspot user')}</h3><p class="mut">${t('Type the user, password and plan. The router creates it within a minute. The password is kept encrypted only until the router confirms, then it is erased here.')}</p>
+${rs.length ? `<form method="post" action="/app/network/hotspot-add" autocomplete="off">${csrfField(c)}<div class="row"><div class="f"><label>${t('Username')}</label><input name="username" required maxlength="64" pattern="[A-Za-z0-9._@-]{1,64}"></div><div class="f"><label>${t('Password')}</label><input name="password" required minlength="4" maxlength="40" autocomplete="new-password"></div><div class="f"><label>${t('Plan')} (${t('router hotspot profile')})</label><input name="profile" list="hsp" maxlength="64" placeholder="default"><datalist id="hsp">${profs.map((p) => `<option value="${esc(p)}">`).join('')}</datalist></div>${rs.length > 1 ? `<div class="f"><label>${t('Router')}</label><select name="device">${rs.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div>` : `<input type="hidden" name="device" value="${rs[0].id}">`}</div><p><button class="btn">${t('Create on router')}</button></p></form>` : `<p class="mut">${t('No router is linked yet.')}</p>`}</div>`));
+  });
+  app.post('/app/network/hotspot-add', needAdmin, gate, (req, res) => {
+    const t = req.i.t, cid = req.user.company_id, b = req.body || {}, d = syncRouters(cid).find((r) => String(r.id) === String(b.device));
+    const user = clean(b.username, 64), pw = String(b.password || ''), pf = clean(b.profile, 64);
+    if (!d || !NAME.test(user) || !HSARG(pf, pw)) return go(res, '/app/network/hotspot-new', 'err', t('Invalid username, password or plan. Allowed in the password: letters, digits and . _ @ # ! % + = ~ * -'));
+    if (q1("SELECT COUNT(*) AS n FROM router_cmds WHERE company_id=? AND status IN ('queued','sent')", cid).n >= 50) return go(res, '/app/network/commands', 'err', t('Too many pending commands'));
+    run('INSERT INTO router_cmds(company_id,device_id,action,target,arg,created_by) VALUES(?,?,?,?,?,?)', cid, d.id, 'hs_add', user, pf + '|' + enc(pw), req.user.username);
+    audit(req, 'router_command', `hs_add ${user}`);
     go(res, '/app/network/commands', 'ok', t('Command queued'));
   });
   const syncRouters = (cid) => q("SELECT id,name,last_ok FROM devices WHERE company_id=? AND protocol='heartbeat' ORDER BY id", cid);
@@ -310,7 +336,7 @@ ${p.items.length ? `<form method="post" action="/app/network/sync/apply">${csrfF
     const t = req.i.t, cid = req.user.company_id;
     const rows = q('SELECT c.*, d.name AS router FROM router_cmds c JOIN devices d ON d.id=c.device_id WHERE c.company_id=? ORDER BY c.id DESC LIMIT 100', cid);
     res.set('Cache-Control', 'no-store');
-    res.send(wrap(req, 'Router Commands', `<div class="card"><h3>${t('Router Commands')}</h3><p class="mut">${t('Only these actions can ever run on a router, and only on names the router itself reported. The router pulls them every minute.')}</p></div><div class="card tbl"><table><tr><th>#</th><th>${t('Time')}</th><th>${t('Router')}</th><th>${t('Action')}</th><th>${t('Name')}</th><th>${t('Status')}</th><th>${t('By')}</th></tr>${rows.map((r) => `<tr><td>${r.id}</td><td>${esc(r.created_at)}</td><td>${esc(r.router)}</td><td>${t(ACTION_LABEL[r.action] || r.action)}${r.arg ? ' → ' + esc(r.arg) : ''}</td><td>${esc(r.target)}</td><td>${esc(r.status)} ${esc(r.result)}</td><td>${esc(r.created_by)}</td></tr>`).join('') || `<tr><td colspan="7" class="mut">-</td></tr>`}</table></div>`));
+    res.send(wrap(req, 'Router Commands', `<div class="card"><h3>${t('Router Commands')}</h3><p class="mut">${t('Only these actions can ever run on a router, and only on names the router itself reported. The router pulls them every minute.')}</p></div><div class="card tbl"><table><tr><th>#</th><th>${t('Time')}</th><th>${t('Router')}</th><th>${t('Action')}</th><th>${t('Name')}</th><th>${t('Status')}</th><th>${t('By')}</th></tr>${rows.map((r) => `<tr><td>${r.id}</td><td>${esc(r.created_at)}</td><td>${esc(r.router)}</td><td>${t(ACTION_LABEL[r.action] || r.action)}${r.arg ? ' → ' + esc(String(r.arg).split('|')[0]) + (r.action === 'hs_add' ? ' / ********' : '') : ''}</td><td>${esc(r.target)}</td><td>${esc(r.status)} ${esc(r.result)}</td><td>${esc(r.created_by)}</td></tr>`).join('') || `<tr><td colspan="7" class="mut">-</td></tr>`}</table></div>`));
   });
 }
 module.exports = { init, RATE, fullScript, installLine, rtStatus, publicBase, KINDS, ACTIONS, NAME };
