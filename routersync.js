@@ -37,6 +37,8 @@ function fullScript(base, tok) {
 :local T "${tok}"
 :local j
 :local say do={:put $m; :log info ("MikroCloud: ".$m)}
+:local cd [/system clock get date]
+:local ct [/system clock get time]
 :local id [/system identity get name]
 :local mac ""
 :do {:set mac [/interface ethernet get [:pick [/interface ethernet find] 0] mac-address]} on-error={}
@@ -64,7 +66,7 @@ $say m="[FAIL 4/4] could not register with MikroCloud."
 :local i [:find $v ":"]
 :local cmd [:parse [:pick $v 0 $i]]
 :local pr [:toarray [:pick $v ($i+1) [:len $v]]]
-:local rows ""; :local n 0; :local b [:rndnum from=1 to=999999999]
+:local rows ""; :local n 0; :local b ([:pick $cd 4 6].[:pick $cd 7 11].[:pick $ct 0 2].[:pick $ct 3 5].[:pick $ct 6 8])
 :do {:foreach e in=[$cmd] do={
 :local ln ""; :local sp ""
 :foreach p in=$pr do={:set ln ($ln.$sp.($e->$p)); :set sp "|"}
