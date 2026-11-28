@@ -133,6 +133,73 @@ $say m="[FAIL 4/4] could not register with MikroCloud."
 } else={:put "Nothing was installed. Fix the item above, then paste the line again."}
 `;
 }
+
+// ---------- Stage C (opt-in): internet guard. Creates ONLY mikrocloud-named entries. Served as /r/<key>.fw.rsc ----------
+function guardScript(base, tok) {
+  const host = base.replace(/^https?:\/\//, '');
+  const src = `{
+:local H "${base}"
+:local T "${tok}"
+:local mac ""
+:do {:set mac [/interface ethernet get [:pick [/interface ethernet find] 0] mac-address]} on-error={}
+:local pre ("token=".$T."\\nmac=".$mac."\\nname=".[/system identity get name]."\\n")
+:local rows ""
+:do {:foreach a in=[/ip hotspot active print as-value] do={:set rows ($rows."r=hs|".($a->"user")."|".($a->"address")."\\n")}} on-error={}
+:do {:foreach a in=[/ppp active print as-value] do={:set rows ($rows."r=ppp|".($a->"name")."|".($a->"address")."\\n")}} on-error={}
+:local r "!"
+:do {:local x [/tool fetch url=($H."/api/router/guard") http-method=post http-header-field="Content-Type: text/plain" http-data=($pre.$rows) output=user as-value]; :set r ($x->"data")} on-error={}
+:if ($r="!") do={:log warning "MikroCloud guard: server not reachable, nothing was changed"} else={
+:local mode "log"; :local n 0
+:foreach t in=[:toarray $r] do={
+:if ($t="kick") do={:set mode "kick"} else={
+:local a [:find $t "|"]
+:if ($a>0) do={
+:local rest [:pick $t ($a+1) [:len $t]]
+:local b [:find $rest "|"]
+:local u [:pick $rest 0 $b]
+:local ip [:pick $rest ($b+1) [:len $rest]]
+:set n ($n+1)
+:if ($mode="kick") do={
+:if ([:pick $t 0 $a]="hs") do={:do {/ip hotspot active remove [find user=$u]} on-error={}} else={:do {/ppp active remove [find name=$u]} on-error={}}
+:if ([:len $ip]>0) do={:do {:if ([:len [/ip firewall address-list find list=mikrocloud-block address=$ip]]=0) do={/ip firewall address-list add list=mikrocloud-block address=$ip timeout=3m comment=("mikrocloud:".$u)}} on-error={}}
+:log warning ("MikroCloud guard: cut unregistered user ".$u)
+} else={:log warning ("MikroCloud guard (log mode, nothing cut): would cut ".$u)}
+}}}
+:put ("MikroCloud guard: mode=".$mode.", sessions that are not registered: ".$n)
+}
+}`;
+  return `:put "[RUN 1/4] Preparation..."
+:local okp 1
+:if ([:len [/system script find name=mikrocloud]]=0) do={:set okp 0; :put "[FAIL 1/4] The MikroCloud agent is not installed. Paste the normal install line first."}
+:if ($okp=1) do={
+:do {:if ([:len [/file find name="mikrocloud-before-guard.backup"]]=0) do={/system backup save name=mikrocloud-before-guard; :put "Config backup saved: mikrocloud-before-guard.backup"} else={:put "Config backup already exists (kept): mikrocloud-before-guard.backup"}} on-error={:set okp 0; :put "[FAIL 1/4] backup could not be saved, nothing was changed"}
+}
+:if ($okp=1) do={
+:put "[OK 1/4] backup ready"
+:put "[RUN 2/4] Checking the connection to MikroCloud..."
+:do {/tool fetch url="${base}/api/router/ping" output=none; :put "[OK 2/4] MikroCloud is reachable"} on-error={:set okp 0; :put "[FAIL 2/4] cannot reach ${host}. Nothing was changed."}
+}
+:if ($okp=1) do={
+:put "[RUN 3/4] Adding the MikroCloud firewall rule and guard..."
+:do {
+:if ([:len [/ip firewall filter find comment="mikrocloud-block"]]=0) do={/ip firewall filter add chain=forward src-address-list=mikrocloud-block action=drop comment="mikrocloud-block" place-before=0}
+/system script remove [find name=mikrocloud-guard]
+/system scheduler remove [find name=mikrocloud-guard]
+/system script add name=mikrocloud-guard policy=read,write,test,policy source=${src}
+/system scheduler add name=mikrocloud-guard interval=1m start-time=startup on-event="/system script run mikrocloud-guard" policy=read,write,test,policy
+:put "[OK 3/4] Added: 1 firewall drop rule (comment mikrocloud-block, matches only the list mikrocloud-block, which is empty), script and scheduler mikrocloud-guard"
+} on-error={:set okp 0; :put "[FAIL 3/4] could not add the entries. Run the undo line below."}
+}
+:if ($okp=1) do={
+:put "[RUN 4/4] First guard check..."
+/system script run mikrocloud-guard
+:put "[OK 4/4] Done. The guard starts in LOG mode: it only writes to the log, it cuts nobody until it is switched to cut mode in the MikroCloud panel."
+:put "No NAT, RADIUS, hotspot profile or user setting was changed."
+:put "UNDO (removes only MikroCloud entries): /ip firewall filter remove [find comment=mikrocloud-block]; /ip firewall address-list remove [find list=mikrocloud-block]; /system scheduler remove [find name=mikrocloud-guard]; /system script remove [find name=mikrocloud-guard]"
+} else={:put "Nothing more was changed. If a FAIL line appears above, fix it and paste again."}
+`;
+}
+const guardLine = (base, tok) => `/tool fetch url="${base}/r/${tok}.fw.rsc" dst-path=mcfw.rsc; :delay 2s; /import mcfw.rsc; /file remove mcfw.rsc`;
 const installLine = (base, tok) => `/tool fetch url="${base}/r/${tok}.rsc" dst-path=mc.rsc; :delay 2s; /import mc.rsc; /file remove mc.rsc`;
 const rtStatus = (lastOk) => {
   if (!lastOk) return { st: 'none', ago: null };
@@ -169,10 +236,10 @@ function init(h, P, shared) {
   app.get('/r/:f', (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (tooMany('ip:' + req.ip, 60)) return res.status(429).type('text').send('slow down');
-    const m = /^(mc_[0-9a-f]{48})\.rsc$/.exec(String(req.params.f || ''));
+    const m = /^(mc_[0-9a-f]{48})\.(fw\.)?rsc$/.exec(String(req.params.f || ''));
     const co = m ? q1('SELECT * FROM companies WHERE enroll_hash=?', sha(m[1])) : null;
     if (!co || ['suspended', 'expired', 'cancelled'].includes(co.status) || !P.hasModule(co, 'network')) { tooMany('bad:' + req.ip, 20); return res.status(404).type('text').send('not found'); }
-    res.type('text').send(fullScript(publicBase(req), m[1]));
+    res.type('text').send(m[2] ? guardScript(publicBase(req), m[1]) : fullScript(publicBase(req), m[1]));
   });
   // ---- router pushes a list (chunked). final=1 on the last chunk removes rows not seen in this batch.
   app.post('/api/router/sync', (req, res) => {
@@ -213,6 +280,27 @@ function init(h, P, shared) {
       if (!ACTIONS[c.action] || !NAME.test(c.target) || wire === null || (c.action !== 'hs_add' && c.arg && !(c.action === 'prof_set' ? RATE : NAME).test(c.arg))) { run("UPDATE router_cmds SET status='failed', result='rejected', done_at=datetime('now') WHERE id=?", c.id); continue; }
       run("UPDATE router_cmds SET status='sent', sent_at=datetime('now') WHERE id=?", c.id);
       out.push(`${c.id}|${c.action}|${c.target}|${wire || ''}`);
+    }
+    run("UPDATE devices SET last_ok=datetime('now'), last_check=datetime('now'), fails=0 WHERE id=?", a.d.id);
+    res.type('text').send(out.join(','));
+  });
+
+  // ---- internet guard: the router posts its active sessions, the server answers which ones are not registered
+  const guardMode = (cid) => { const r = q1('SELECT v FROM app_settings WHERE k=?', 'guard:' + cid); return r && r.v === 'kick' ? 'kick' : 'log'; };
+  const registered = (cid) => {
+    const ok = new Set(), today = new Date().toISOString().slice(0, 10);
+    for (const r of q("SELECT username FROM customers WHERE company_id=? AND status='active' AND username<>'' AND (sub_end IS NULL OR sub_end='' OR substr(sub_end,1,10)>=?)", cid, today)) ok.add(r.username);
+    for (const r of q("SELECT v.username, v.status, b.expires_on FROM vouchers v JOIN voucher_batches b ON b.id=v.batch_id WHERE v.company_id=? AND v.status<>'disabled'", cid)) if (!r.expires_on || String(r.expires_on).slice(0, 10) >= today) ok.add(r.username);
+    return ok;
+  };
+  app.post('/api/router/guard', (req, res) => {
+    const a = auth(req, res); if (!a) return;
+    const ok = registered(a.co.id), mode = guardMode(a.co.id), out = [mode];
+    for (const line of String(typeof req.body === 'string' ? req.body : '').split(/\r?\n/).slice(0, 3000)) {
+      if (!line.startsWith('r=')) continue;
+      const [kind, user, ip] = line.slice(2).split('|');
+      if ((kind !== 'hs' && kind !== 'ppp') || !NAME.test(user || '') || ok.has(user)) continue;
+      if (out.length < 400) out.push(`${kind}|${user}|${/^\d{1,3}(\.\d{1,3}){3}$/.test(ip || '') ? ip : ''}`);
     }
     run("UPDATE devices SET last_ok=datetime('now'), last_check=datetime('now'), fails=0 WHERE id=?", a.d.id);
     res.type('text').send(out.join(','));
@@ -332,7 +420,12 @@ ${p.info.length ? `<details><summary class="mut">${t('Not changed')} (${p.info.l
 ${p.items.length ? `<form method="post" action="/app/network/sync/apply">${csrfField(c)}<input type="hidden" name="device" value="${r.id}"><button class="btn">${t('Apply these changes')} (${p.items.length})</button></form>` : ''}</div>`; }).join('');
     res.set('Cache-Control', 'no-store');
     res.send(wrap(req, 'Cloud Sync', `<div class="card"><h3>${t('Cloud sync')}</h3><p class="mut">${t('Preview of what the system would change on the router. Nothing runs until you apply it. Applied changes are queued and the router runs them within a minute. Nothing is ever deleted from the router, and only speed profiles, subscriber profile and enable/disable are synced. Creating a new PPPoE user needs its password and is not done yet.')}</p>
-<form method="post" action="/app/network/sync/auto">${csrfField(c)}<input type="hidden" name="on" value="${auto ? 0 : 1}"><p>${t('Automatic sync')}: <b>${auto ? t('On') : t('Off')}</b> <button class="btn sec">${auto ? t('Turn off') : t('Turn on')}</button></p></form></div>${blocks || `<div class="card"><p class="mut">${t('No router is linked yet.')}</p></div>`}`));
+<form method="post" action="/app/network/sync/auto">${csrfField(c)}<input type="hidden" name="on" value="${auto ? 0 : 1}"><p>${t('Automatic sync')}: <b>${auto ? t('On') : t('Off')}</b> <button class="btn sec">${auto ? t('Turn off') : t('Turn on')}</button></p></form></div><div class="card"><h3>${t('Internet guard (optional)')}</h3><p class="mut">${t('Needs the separate guard install line on the Connect MikroTik page. Every minute the router sends its active hotspot and PPPoE sessions. Users who are not in this system (a customer with an active subscription, or a valid card) are listed. In log mode nothing is cut. In cut mode they are disconnected and blocked by a MikroCloud firewall rule.')}</p><form method="post" action="/app/network/guard" onsubmit="${guardMode(cid) === 'kick' ? '' : `return confirm('${esc(t('Cut mode will disconnect every active user who is not registered in this system. Continue?'))}')`}">${csrfField(c)}<input type="hidden" name="mode" value="${guardMode(cid) === 'kick' ? 'log' : 'kick'}"><p>${t('Mode')}: <b>${guardMode(cid) === 'kick' ? t('CUT unregistered users') : t('LOG only')}</b> <button class="btn sec">${guardMode(cid) === 'kick' ? t('Switch to log only') : t('Switch to cut mode')}</button></p></form></div>${blocks || `<div class="card"><p class="mut">${t('No router is linked yet.')}</p></div>`}`));
+  });
+  app.post('/app/network/guard', needAdmin, gate, (req, res) => {
+    const t = req.i.t, cid = req.user.company_id, on = req.body && req.body.mode === 'kick';
+    run('DELETE FROM app_settings WHERE k=?', 'guard:' + cid); if (on) run('INSERT INTO app_settings(k,v) VALUES(?,?)', 'guard:' + cid, 'kick');
+    audit(req, 'router_guard_mode', on ? 'kick' : 'log'); go(res, '/app/network/sync', 'ok', t('Saved'));
   });
   app.post('/app/network/sync/apply', needAdmin, gate, (req, res) => {
     const t = req.i.t, cid = req.user.company_id, d = syncRouters(cid).find((r) => String(r.id) === String(req.body && req.body.device));
@@ -352,4 +445,4 @@ ${p.items.length ? `<form method="post" action="/app/network/sync/apply">${csrfF
     res.send(wrap(req, 'Router Commands', `<div class="card"><h3>${t('Router Commands')}</h3><p class="mut">${t('Only these actions can ever run on a router, and only on names the router itself reported. The router pulls them every minute.')}</p></div><div class="card tbl"><table><tr><th>#</th><th>${t('Time')}</th><th>${t('Router')}</th><th>${t('Action')}</th><th>${t('Name')}</th><th>${t('Status')}</th><th>${t('By')}</th></tr>${rows.map((r) => `<tr><td>${r.id}</td><td>${esc(r.created_at)}</td><td>${esc(r.router)}</td><td>${t(ACTION_LABEL[r.action] || r.action)}${r.arg ? ' → ' + esc(String(r.arg).split('|')[0]) + (r.action === 'hs_add' ? ' / ********' : '') : ''}</td><td>${esc(r.target)}</td><td>${esc(r.status)} ${esc(r.result)}</td><td>${esc(r.created_by)}</td></tr>`).join('') || `<tr><td colspan="7" class="mut">-</td></tr>`}</table></div>`));
   });
 }
-module.exports = { init, RATE, fullScript, installLine, rtStatus, publicBase, KINDS, ACTIONS, NAME };
+module.exports = { init, RATE, fullScript, guardScript, guardLine, installLine, rtStatus, publicBase, KINDS, ACTIONS, NAME };
