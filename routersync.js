@@ -49,14 +49,14 @@ function fullScript(base, tok) {
 :do {:foreach n in=[/ip neighbor print as-value] do={:set nb ($nb.($n->"mac-address")."|".($n->"identity")."|".($n->"platform")."|".($n->"address").";")}} on-error={}
 :local r [$S u=($H."/api/enroll") d=($pre."board=".$bd."\\nversion=".[/system resource get version]."\\nserial=".$sn."\\nnb=".$nb)]
 :if ($r="!") do={
-$say m="FAILED: could not register with MikroCloud."
+$say m="[FAIL 4/4] could not register with MikroCloud."
 :do {:resolve "${host}"} on-error={$say m="- DNS cannot resolve ${host}. Fix: /ip dns set servers=8.8.8.8"}
 :do {:if ([/system device-mode get fetch]=false) do={$say m="- device-mode blocks fetch. Fix: /system device-mode update fetch=yes scheduler=yes (confirm on the device)"}} on-error={}
 :local up 1
 :do {/tool fetch url=($H."/api/router/ping") output=none} on-error={:set up 0; $say m="- cannot reach the site over https. Check internet, firewall and /system clock."}
 :if ($up=1) do={$say m="- site reachable but the key was refused: wrong key, client suspended or plan limit. Get a new key from the client page."}
 } else={
-:if ($mcN=1) do={$say m="LINKED OK: registered. It shows Online on the panel within a minute."}
+:if ($mcN=1) do={$say m="[OK 4/4] LINKED OK: registered. It shows Online on the panel within a minute."}
 :local K {
   ${K}
 }
@@ -105,9 +105,17 @@ $say m="FAILED: could not register with MikroCloud."
 :set j [$S u=($H."/api/router/ack") d=($pre.$acks)]
 }
 }`;
-  return `:put "MikroCloud: installing..."
-:do {:if ([/system device-mode get scheduler]=false) do={:put "STOP: device-mode blocks scheduler/fetch. Run /system device-mode update fetch=yes scheduler=yes, confirm on the device, then paste again."}} on-error={}
+  return `:put "[RUN 1/4] Preparation..."
 :global mcN 0
+:local okp 1
+:do {:if ([:len [/file find name="mikrocloud-before.backup"]]=0) do={/system backup save name=mikrocloud-before; :put "Config backup saved: mikrocloud-before.backup"} else={:put "Config backup already exists (kept): mikrocloud-before.backup"}} on-error={:put "[WARN] backup not saved, continuing (nothing is changed except the MikroCloud script)"}
+:put ("[OK 1/4] RouterOS ".[/system resource get version]." ready")
+:put "[RUN 2/4] Checking the connection to MikroCloud..."
+:do {:resolve "${host}"} on-error={:set okp 0; :put "[FAIL 2/4] DNS cannot resolve ${host}. Fix: /ip dns set servers=8.8.8.8 allow-remote-requests=yes"}
+:do {:if ([/system device-mode get fetch]=false) do={:set okp 0; :put "[FAIL 2/4] device-mode blocks fetch/scheduler. Run /system device-mode update fetch=yes scheduler=yes and confirm on the device"}} on-error={}
+:if ($okp=1) do={:do {/tool fetch url="${base}/api/router/ping" output=none; :put "[OK 2/4] MikroCloud is reachable"} on-error={:set okp 0; :put "[FAIL 2/4] cannot reach MikroCloud over https. Check internet, firewall and /system clock"}}
+:if ($okp=1) do={
+:put "[RUN 3/4] Installing the MikroCloud agent..."
 /system script remove [find name=mikrocloud]
 /system script remove [find name=mikrocloud-sync]
 /system script remove [find name=mikrocloud-cmd]
@@ -116,8 +124,11 @@ $say m="FAILED: could not register with MikroCloud."
 /system scheduler remove [find name=mikrocloud-cmd]
 /system script add name=mikrocloud policy=read,write,test,policy source=${main}
 /system scheduler add name=mikrocloud interval=1m start-time=startup on-event="/system script run mikrocloud" policy=read,write,test,policy
-:put ("MikroCloud: RouterOS ".[/system resource get version].", checking the connection...")
+:put "[OK 3/4] Agent installed (script and scheduler named mikrocloud)"
+:put "[RUN 4/4] First data sync..."
 /system script run mikrocloud
+:put "No hotspot, RADIUS, firewall, NAT or user setting was changed by this installer."
+} else={:put "Nothing was installed. Fix the item above, then paste the line again."}
 `;
 }
 const installLine = (base, tok) => `/tool fetch url="${base}/r/${tok}.rsc" dst-path=mc.rsc; :delay 2s; /import mc.rsc; /file remove mc.rsc`;
