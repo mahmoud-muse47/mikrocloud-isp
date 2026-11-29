@@ -60,4 +60,13 @@ module.exports = {
   'Will be pushed now': 'هتترفع دلوقتي', 'maximum per push, push again for the rest': 'الحد الأقصى في المرة، ارفع تاني للباقي', 'Hotspot profile': 'بروفايل الهوتسبوت', 'Data limit per card': 'حد البيانات للكارت', 'None': 'بدون',
   'Validity (days) is enforced by MikroCloud, not by a router timer. Speed comes from the hotspot profile on the router.': 'مدة الصلاحية بتتحكم فيها MikroCloud مش مؤقت في الراوتر. السرعة جاية من بروفايل الهوتسبوت على الراوتر.',
   'Push these cards to the router now?': 'ترفع الكروت دي للراوتر دلوقتي؟',
+  "Reason: the router did not run the profile command. The mikrocloud-x add-on is not installed or not running on this router. Paste the install line again and read the terminal output.": "السبب: الراوتر ما نفذش أمر البروفايل. إضافة mikrocloud-x مش متثبتة أو مش شغالة على الراوتر ده. الصق سطر التثبيت تاني واقرا اللي بيظهر في الترمنال.",
+  "Reason: the add-on ran the profile command but the router refused it, or the speed did not match after the change. Check the name and the speed (like 2M/2M). A profile made by hand is never changed.": "السبب: الإضافة نفذت الأمر بس الراوتر رفضه أو السرعة ما طابقتش بعد التغيير. راجع الاسم والسرعة (زي 2M/2M). البروفايل اللي اتعمل بإيد مش بيتغير.",
+  "Reason: the router reported an error for this command. Look at the router log in WinBox (System, Logging) at the same time.": "السبب: الراوتر بلّغ عن خطأ في الأمر ده. شوف سجل الراوتر في WinBox (System ثم Logging) في نفس الوقت.",
+  "The command ran on the router but it was not confirmed by a read-back. The add-on is not installed or did not report. Check the user in WinBox, and paste the install line again if the add-on is missing.": "الأمر اتنفذ على الراوتر بس ما اتأكدش بالقراءة بعده. الإضافة مش متثبتة أو ما بعتتش نتيجة. شوف اليوزر في WinBox، والصق سطر التثبيت تاني لو الإضافة ناقصة.",
+  "Some hotspot users that are active on the router are not registered in MikroCloud. The guard is in log mode, so nobody is disconnected.": "فيه مستخدمين هوتسبوت شغالين على الراوتر مش مسجلين في MikroCloud. الحماية في وضع التسجيل بس، فمفيش حد بيتفصل.",
+  "Some hotspot users that are active on the router are not registered in MikroCloud. The guard is on, so they are disconnected.": "فيه مستخدمين هوتسبوت شغالين على الراوتر مش مسجلين في MikroCloud. الحماية شغالة فبيتفصلوا.",
+  "Add-on (mikrocloud-x)": "الإضافة (mikrocloud-x)",
+  "installed": "متثبتة",
+  "not detected yet": "لسه ما ظهرتش",
 };

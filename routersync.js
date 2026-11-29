@@ -5,6 +5,14 @@ const { esc, page, csrfField } = require('./views');
 const makeKeys = require('./routerkeys');
 const makeLog = require('./routerlog');
 const { KINDS, XKINDS, fullScript, extraScript, extraLine, guardScript, guardLine, installLine, altScript, altLine } = require('./installer');
+const RS_REASON = {
+  noaddon: 'Reason: the router did not run the profile command. The mikrocloud-x add-on is not installed or not running on this router. Paste the install line again and read the terminal output.',
+  hsp: 'Reason: the add-on ran the profile command but the router refused it, or the speed did not match after the change. Check the name and the speed (like 2M/2M). A profile made by hand is never changed.',
+  err: 'Reason: the router reported an error for this command. Look at the router log in WinBox (System, Logging) at the same time.',
+  unver: 'The command ran on the router but it was not confirmed by a read-back. The add-on is not installed or did not report. Check the user in WinBox, and paste the install line again if the add-on is missing.',
+  guard: 'Some hotspot users that are active on the router are not registered in MikroCloud. The guard is in log mode, so nobody is disconnected.',
+  guardkick: 'Some hotspot users that are active on the router are not registered in MikroCloud. The guard is on, so they are disconnected.',
+};
 
 const NAME = /^[A-Za-z0-9._@-]{1,64}$/;
 const RATE = /^\d{1,6}[kM]\/\d{1,6}[kM]$/;
@@ -145,6 +153,7 @@ function init(h, P, shared) {
       if ((kind !== 'hs' && kind !== 'ppp') || !NAME.test(user || '') || ok.has(user)) continue;
       if (out.length < 400) out.push(`${kind}|${user}|${/^\d{1,3}(\.\d{1,3}){3}$/.test(ip || '') ? ip : ''}`);
     }
+    if (out.length > 1) RL.add(a.co.id, a.d.id, 'warn', 'guard', mode === 'kick' ? RS_REASON.guardkick : RS_REASON.guard, 360);
     run("UPDATE devices SET last_ok=datetime('now'), last_check=datetime('now'), fails=0 WHERE id=?", a.d.id);
     res.type('text').send(out.join(','));
   });
@@ -154,10 +163,13 @@ function init(h, P, shared) {
       let [id, ok] = l.split('|'); if (!/^\d{1,9}$/.test(id || '')) continue;
       const hc = q1("SELECT arg FROM router_cmds WHERE id=? AND action IN ('hs_add','ppp_add','hs_batch') AND company_id=?", Number(id), a.co.id);
       if (hc) run('UPDATE router_cmds SET arg=? WHERE id=?', String(hc.arg).split('|').slice(0, hc.arg.split('|').length >= 3 ? 2 : 1).join('|'), Number(id)); // the password is wiped as soon as the router answered
+      const okRaw = ok;
       const pa = q1('SELECT action FROM router_cmds WHERE id=? AND company_id=?', Number(id), a.co.id); if (pa && pa.action.startsWith('hsp_') && ok === '1') ok = '0'; // profile commands run only in the add-on: without it nothing happened
       run("UPDATE router_cmds SET status=?, result=?, done_at=datetime('now') WHERE id=? AND company_id=? AND device_id=? AND status='sent'", ok === '1' || ok === '2' ? 'done' : 'failed', ok === '2' ? 'verified on router' : ok === '1' ? 'executed, not verified' : ok === '3' ? 'partial: some users were not created (already on the router, or an error)' : 'router error', Number(id), a.co.id, a.d.id);
       const cr = q1('SELECT action, target, status, result FROM router_cmds WHERE id=? AND company_id=?', Number(id), a.co.id);
       if (cr && (cr.status === 'done' || cr.status === 'failed')) RL.add(a.co.id, a.d.id, cr.status === 'failed' ? 'error' : 'info', 'command', `${cr.action} ${cr.target}: ${cr.status === 'failed' ? 'FAILED on the router' : 'done'} (${cr.result})`);
+      if (cr && cr.status === 'failed') RL.add(a.co.id, a.d.id, 'error', 'reason', cr.action.startsWith('hsp_') && okRaw === '1' ? RS_REASON.noaddon : cr.action.startsWith('hsp_') ? RS_REASON.hsp : RS_REASON.err, 1);
+      if (cr && cr.status === 'done' && cr.result === 'executed, not verified') RL.add(a.co.id, a.d.id, 'warn', 'reason', RS_REASON.unver, 1);
     }
     res.type('text').send('ok');
   });
@@ -406,4 +418,4 @@ ${p.items.length ? `<form method="post" action="/app/network/sync/apply">${csrfF
     res.send(wrap(req, 'Router Commands', `<span data-live="1" hidden></span><div class="card"><h3>${t('Router Commands')}</h3><p class="mut">${t('Only these actions can ever run on a router, and only on names the router itself reported. The router pulls them every minute.')}</p></div><div class="card tbl"><table><tr><th>#</th><th>${t('Time')}</th><th>${t('Router')}</th><th>${t('Action')}</th><th>${t('Name')}</th><th>${t('Status')}</th><th>${t('By')}</th></tr>${rows.map((r) => `<tr><td>${r.id}</td><td>${esc(r.created_at)}</td><td>${esc(r.router)}</td><td>${t(ACTION_LABEL[r.action] || r.action)}${r.arg ? ' → ' + esc(String(r.arg).split('|')[0]) + (r.action === 'hs_add' ? ' / ********' : '') : ''}</td><td>${esc(r.target)}</td><td>${esc(r.status)} ${esc(r.result)}</td><td>${esc(r.created_by)}</td></tr>`).join('') || `<tr><td colspan="7" class="mut">-</td></tr>`}</table></div>`));
   });
 }
-module.exports = { init, RATE, fullScript, extraScript, extraLine, XKINDS, guardScript, guardLine, installLine, altScript, altLine, rtStatus, publicBase, KINDS, ACTIONS, NAME };
+module.exports = { init, RS_REASON, RATE, fullScript, extraScript, extraLine, XKINDS, guardScript, guardLine, installLine, altScript, altLine, rtStatus, publicBase, KINDS, ACTIONS, NAME };
