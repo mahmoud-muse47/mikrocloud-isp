@@ -242,7 +242,7 @@ ${kv('Credentials', d.cred_enc ? `${d.cred_user} / ******** (${t('encrypted')})`
 <p class="mut">${L.st === 'none' ? t('No router has linked yet. Paste the install line below into the MikroTik terminal.') : `${t('Last seen')}: ${ago(L.ago, t)} &middot; ${t('Last data sync')}: ${ago(L.sync, t)} &middot; ${t('Last command result')}: ${ago(L.ack, t)}`}</p></div>`; };
   function connectPage(req, shown) {
     const t = req.i.t, c = ctx(req), base = RS.publicBase(req);
-    const tk = companyToken(req.user.company_id, false), sc = RS.fullScript(base, tk), line = RS.installLine(base, tk), gline = RS.guardLine(base, tk), xline = RS.extraLine(base, tk);
+    const tk = companyToken(req.user.company_id, false), sc = RS.fullScript(base, tk), line = RS.installLine(base, tk);
     const n = q1('SELECT COUNT(*) AS n FROM devices WHERE company_id=?', req.user.company_id).n;
     return page(c, 'Connect MikroTik', sub(req, 'discovery', `${linkCard(req.user.company_id, t)}<div class="card"><h3>${t('Connect your MikroTik (automatic)')}</h3>
 <ol><li>${t('Open WinBox or SSH and open New Terminal on your MikroTik.')}</li><li>${t('Copy the install line below, paste it into the terminal and press Enter.')}</li><li>${t('The terminal prints the checks. LINKED OK means the router is registered; if it prints FAILED, it also prints the reason and the fix. The status above turns green within a minute.')}</li></ol>
@@ -251,15 +251,17 @@ ${kv('Credentials', d.cred_enc ? `${d.cred_user} / ******** (${t('encrypted')})`
 <p class="mut">${t('The line contains the private link key of this client. Do not share it. If it leaks, generate a new one: the old key stops working immediately.')}</p>
 <form method="post" action="/app/network/connect/rotate" onsubmit="return confirm('${esc(t('The old script will stop working. Continue?'))}')">${csrfField(c)}<button class="btn">${t('Generate new key')}</button></form>
 <p class="mut">${t('Devices registered so far')}: ${n}. ${t('Works on RouterOS 6 and 7. The router needs internet access. The platform cannot reach private networks, so the router calls the platform, never the other way round.')}</p></div>
-<div class="card"><h3>${t('Internet guard (optional, second step)')}</h3><p class="mut">${t('Paste this only after the router shows LINKED OK above. It adds one firewall rule and a guard that starts in log mode: it only writes to the router log and cuts nobody. Switch to cut mode later from Cloud Sync. It makes a backup first and prints a one-line undo.')}</p>
-<textarea id="mcguard" readonly rows="3" style="width:100%;font-family:monospace;direction:ltr;text-align:left" onfocus="this.select()">${esc(gline)}</textarea>
-<p><button class="btn" type="button" onclick="var e=document.getElementById('mcguard');e.select();navigator.clipboard&&navigator.clipboard.writeText(e.value);this.textContent='${esc(t('Copied'))}'">${t('Copy guard install line')}</button></p></div>
-<div class="card"><h3>${t('Verification and router details (optional, second step)')}</h3><p class="mut">${t('Paste this after LINKED OK. It lets the router report its RouterOS version, architecture and packages (including whether User Manager exists), and read every change back so a command only shows as verified when the router confirms it. It enables Create and Delete user commands. It changes no firewall, NAT, hotspot or RADIUS setting.')}</p>
-<textarea id="mcx" readonly rows="3" style="width:100%;font-family:monospace;direction:ltr;text-align:left" onfocus="this.select()">${esc(xline)}</textarea>
-<p><button class="btn" type="button" onclick="var e=document.getElementById('mcx');e.select();navigator.clipboard&&navigator.clipboard.writeText(e.value);this.textContent='${esc(t('Copied'))}'">${t('Copy verification line')}</button></p></div>
 <details class="card"><summary>${t('Show the full script (about')} ${(sc.length / 1024).toFixed(1)} KB)</summary><textarea readonly rows="14" style="width:100%;font-family:monospace;direction:ltr;text-align:left" onfocus="this.select()">${esc(sc)}</textarea></details>
 <details class="card"><summary>${t('Advanced: add a device manually')}</summary><p class="mut">${t('Only for devices that cannot run the script (for example a switch with no neighbor data).')}</p><a class="btn" style="color:#fff" href="/app/network/devices/new">${t('Add Network Device')}</a></details>`), nav(req));
   }
+
+  app.get('/app/network/guard-install', needAdmin, gate, (req, res) => {
+    const t = req.i.t, c = ctx(req), base = RS.publicBase(req), tk = companyToken(req.user.company_id, false), gline = RS.guardLine(base, tk);
+    res.set('Cache-Control', 'no-store');
+    res.send(page(c, 'Internet guard install', sub(req, 'rsync', `<div class="card"><h3>${t('Internet guard (optional, separate from the main install)')}</h3><p class="mut">${t('Paste this only after the router shows LINKED OK on the Connect page. It adds one firewall rule and a guard that starts in log mode: it only writes to the router log and cuts nobody. Switch to cut mode later from Cloud Sync. It makes a backup first and prints a one-line undo.')}</p>
+<textarea id="mcguard" readonly rows="3" style="width:100%;font-family:monospace;direction:ltr;text-align:left" onfocus="this.select()">${esc(gline)}</textarea>
+<p><button class="btn" type="button" onclick="var e=document.getElementById('mcguard');e.select();navigator.clipboard&&navigator.clipboard.writeText(e.value);this.textContent='${esc(t('Copied'))}'">${t('Copy guard install line')}</button> <a class="btn sec" href="/app/network/sync">${t('Back')}</a></p></div>`), nav(req)));
+  });
   app.get('/app/network/discovery', needAdmin, gate, (req, res) => { res.set('Cache-Control', 'no-store'); res.send(connectPage(req)); });
   app.get('/app/network/connect', needAdmin, gate, (req, res) => go(res, '/app/network/discovery'));
   app.post('/app/network/connect/rotate', needAdmin, gate, (req, res) => { companyToken(req.user.company_id, true); audit(req, 'device_link_key_rotated', ''); go(res, '/app/network/discovery', 'ok', req.i.t('Saved')); });
