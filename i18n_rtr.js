@@ -1,4 +1,6 @@
 module.exports = {
+  'Add hotspot user': 'إضافة مستخدم هوتسبوت',
+  'Add Hotspot User': 'إضافة مستخدم هوتسبوت',
   'Hotspot password (optional, never shown)': 'باسورد الهوت سبوت (اختياري، مش بيتعرض تاني)',
   'Router Log': 'سجل الراوتر', 'Router problems': 'مشاكل الراوتر', 'Open the router log': 'افتح سجل الراوتر', 'Level': 'المستوى', 'Router': 'الراوتر', 'info': 'معلومة', 'warn': 'تحذير', 'error': 'خطأ',
   'What your router reported to MikroCloud: install steps, registration and command results. Errors are shown in red. The router can only report what it manages to send, so an empty log does not prove the router is fine.': 'اللي الراوتر بلّغ بيه MikroCloud: خطوات التركيب والتسجيل ونتائج الأوامر. الأخطاء بتظهر بالأحمر. الراوتر بيبلّغ بس باللي يقدر يبعته، فالسجل الفاضي مش معناه إن الراوتر سليم.',
