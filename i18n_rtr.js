@@ -1,4 +1,5 @@
 module.exports = {
+  'Connect MikroTik': 'ربط مايكروتك',
   'Script 1 (full install)': 'السكربت 1 (التركيب الكامل)', 'Script 2 (alternative, short)': 'السكربت 2 (البديل المختصر)', 'Copy Script 2': 'نسخ السكربت 2',
   'Separate from Script 1. Copy it, paste it into the MikroTik terminal and press Enter once. It replaces the agent named mikrocloud, so use Script 1 or Script 2 on a router, not both.': 'منفصل عن السكربت 1. انسخه وحطه في تيرمنال المايكروتك واضغط Enter مرة واحدة. بيستبدل الأجنت اللي اسمه mikrocloud، فاستخدم السكربت 1 أو 2 على الراوتر، مش الاتنين.',
   'Each router gets its own random key. A key links to the first router that uses it and is refused on any other router. An unused key expires after a few days.': 'كل راوتر ليه مفتاح عشوائي خاص بيه. المفتاح بيرتبط بأول راوتر يستخدمه وبيترفض على أي راوتر تاني. المفتاح اللي ماتستخدمش بينتهي بعد كام يوم.',
