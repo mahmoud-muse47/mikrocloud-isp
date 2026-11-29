@@ -1,4 +1,5 @@
 module.exports = {
+  'Hotspot password (optional, never shown)': 'باسورد الهوت سبوت (اختياري، مش بيتعرض تاني)',
   'Router Log': 'سجل الراوتر', 'Router problems': 'مشاكل الراوتر', 'Open the router log': 'افتح سجل الراوتر', 'Level': 'المستوى', 'Router': 'الراوتر', 'info': 'معلومة', 'warn': 'تحذير', 'error': 'خطأ',
   'What your router reported to MikroCloud: install steps, registration and command results. Errors are shown in red. The router can only report what it manages to send, so an empty log does not prove the router is fine.': 'اللي الراوتر بلّغ بيه MikroCloud: خطوات التركيب والتسجيل ونتائج الأوامر. الأخطاء بتظهر بالأحمر. الراوتر بيبلّغ بس باللي يقدر يبعته، فالسجل الفاضي مش معناه إن الراوتر سليم.',
   'The router downloaded the install file but has not registered yet. Look at the terminal output on the router (DNS, internet, device-mode, key), then paste the install line again.': 'الراوتر نزّل ملف التركيب بس لسه ما سجّلش. بص على اللي ظهر في التيرمنال على الراوتر (DNS، الإنترنت، device-mode، المفتاح) وبعدين الصق سطر التركيب تاني.',

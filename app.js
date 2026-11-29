@@ -6,6 +6,8 @@ const V = require('./views');
 const AD = require('./adminui');
 const { init: plansInit } = require('./plans');
 const RSY = require('./routersync');
+const makeHs = require('./hssub');
+const makeLogH = require('./routerlog');
 const MASK = 'mc_' + '*'.repeat(48);
 const { init: devicesInit, PAGES: DEV_PAGES, mkBadge, mkFirst } = require('./devices');
 const { init: paymentsInit } = require('./payments');
@@ -174,6 +176,8 @@ function createApp(db, opts = {}) {
   const S = secureInit(q1, run); S.setQ(q); try { S.migrate(); } catch (e) { console.error('secure migrate', e.message); }
   TF.init({ requireSuper2fa, S, app, q1, run, audit, ctx, go, needLogin, verifyPassword, nav: (req) => nav(req) });
   const RPT = reportsInit({ app, q, q1, ctx, needAdmin, deny, nav: (req) => nav(req), P });
+  const HS = makeHs(q, q1, run, S, makeLogH(q, q1, run));
+  setInterval(() => { try { HS.sweep(); } catch (e) { /* retried */ } }, 10 * 60 * 1000).unref();
   const D = devicesInit({ S, app, db, q, q1, run, audit, ctx, go, deny, needAdmin, nav: (req) => nav(req) }, P);
 
   // ---- language / root
@@ -619,7 +623,7 @@ ${P.adminSubscriptionCard(req, c, co)}
     for (const tb of ['customers', 'invoices', 'payments', 'plan_requests', 'devices', 'device_groups', 'device_alerts']) snap[tb] = q(`SELECT * FROM ${tb} WHERE company_id=?`, co.id);
     try {
       run('INSERT INTO deleted_companies(company_id,name,deleted_by,snapshot) VALUES(?,?,?,?)', co.id, co.name, req.user.username, JSON.stringify(snap));
-      for (const tb of ['vouchers', 'voucher_batches', 'distributors', 'voucher_templates', 'cust_payments', 'cust_invoices', 'expenses', 'packages', 'payments', 'router_cmds', 'router_items', 'router_keys', 'router_logs', 'device_alerts', 'device_groups', 'devices', 'plan_requests', 'invoices', 'customers']) run(`DELETE FROM ${tb} WHERE company_id=?`, co.id);
+      for (const tb of ['vouchers', 'voucher_batches', 'distributors', 'voucher_templates', 'cust_payments', 'cust_invoices', 'expenses', 'packages', 'payments', 'router_cmds', 'router_items', 'router_keys', 'router_logs', 'hs_subs', 'device_alerts', 'device_groups', 'devices', 'plan_requests', 'invoices', 'customers']) run(`DELETE FROM ${tb} WHERE company_id=?`, co.id);
       run('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE company_id=?)', co.id);
       run('DELETE FROM tenant_domains WHERE company_id=?', co.id);
       run('DELETE FROM view_sessions WHERE company_id=?', co.id);
@@ -688,7 +692,7 @@ ${P.adminSubscriptionCard(req, c, co)}
 ${stat(n('SELECT count(*) n FROM customers WHERE company_id=?'), 'Total customers')}${stat(n("SELECT count(*) n FROM customers WHERE company_id=? AND status='active'"), 'Active')}${stat(n("SELECT count(*) n FROM customers WHERE company_id=? AND payment_status='unpaid'"), 'Unpaid')}${stat(n("SELECT count(*) n FROM users WHERE company_id=? AND role='employee'"), 'Employees')}</div>${u_isAdmin(req) && hasMod(co, 'vouchers') ? cardsWidget(req, co, CARDS.summary(cid)) : ''}${u_isAdmin(req) ? RPT.dashboard(req) : ''}`, nav(req)));
   });
   const custFields = (t, v = {}) => `<div class="row">${field(t('Full name'), 'full_name', v.full_name, { req: true })}${field(t('Phone'), 'phone', v.phone)}${field(t('WhatsApp'), 'whatsapp', v.whatsapp)}${field(t('Email'), 'email', v.email, { type: 'email' })}${field(t('Address'), 'address', v.address)}${field(t('Location'), 'location', v.location)}
-${select(t('Account type'), 'account_type', v.account_type, [['individual', 'Individual'], ['business', 'Business']])}${select(t('Service type'), 'service_type', v.service_type, [['pppoe', 'PPPoE'], ['hotspot', 'Hotspot'], ['static', 'Static']])}${field(t('Package'), 'package', v.package)}${field(t('Username'), 'username', v.username)}
+${select(t('Account type'), 'account_type', v.account_type, [['individual', 'Individual'], ['business', 'Business']])}${select(t('Service type'), 'service_type', v.service_type, [['pppoe', 'PPPoE'], ['hotspot', 'Hotspot'], ['static', 'Static']])}${field(t('Package'), 'package', v.package)}${field(t('Username'), 'username', v.username)}${field(t('Hotspot password (optional, never shown)'), 'hs_password', '', { type: 'password' })}
 ${field(t('Subscription start'), 'sub_start', v.sub_start, { type: 'date' })}${field(t('Subscription ends'), 'sub_end', v.sub_end, { type: 'date' })}${select(t('Payment status'), 'payment_status', v.payment_status, [['unpaid', t('Unpaid')], ['paid', t('Paid')]])}${select(t('Status'), 'status', v.status, [['active', t('Active')], ['suspended', t('Suspended')]])}</div>${field(t('Notes'), 'notes', v.notes, { ta: true })}`;
   const custValues = (b) => {
     const d = (x) => (/^\d{4}-\d{2}-\d{2}$/.test(x || '') ? x : null);
@@ -736,6 +740,7 @@ ${rows.map((r) => `<tr><td>${esc(r.code)}</td><td>${esc(r.full_name)}</td><td>${
     let code = `C${String(last + 1).padStart(5, '0')}`;
     while (q1('SELECT 1 x FROM customers WHERE company_id=? AND code=?', cid, code)) code += 'x';
     const id = run(`INSERT INTO customers(company_id,code,full_name,phone,whatsapp,email,address,location,account_type,service_type,package,username,sub_start,sub_end,payment_status,status,notes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, cid, code, ...v).lastInsertRowid;
+    HS.sync(cid, q1('SELECT * FROM customers WHERE id=?', id), null, String(req.body.hs_password || ''), req.user.username);
     audit(req, 'customer_created', `${code} ${v[0]}`);
     go(res, `/app/customers/${id}`, 'ok', t('Created'));
   });
@@ -760,12 +765,14 @@ ${can(req.user, 'customers.edit') && req.user.role === 'company_admin' ? FIN.cus
       if (lr) { audit(req, 'limit_blocked', k); return go(res, `/app/customers/${r.id}`, 'err', P.limitMsg(req.i.t, lr)); }
     }
     run(`UPDATE customers SET full_name=?,phone=?,whatsapp=?,email=?,address=?,location=?,account_type=?,service_type=?,package=?,username=?,sub_start=?,sub_end=?,payment_status=?,status=?,notes=? WHERE id=? AND company_id=?`, ...v, r.id, req.user.company_id);
+    HS.sync(req.user.company_id, q1('SELECT * FROM customers WHERE id=?', r.id), r, String(req.body.hs_password || ''), req.user.username);
     audit(req, 'customer_updated', `${r.code} ${v[0]}`);
     go(res, `/app/customers/${r.id}`, 'ok', req.i.t('Saved'));
   });
   app.post('/app/customers/:id/delete', needCompany, need('customers.delete'), (req, res) => {
     const r = getCust(req, res); if (!r) return;
     run('DELETE FROM customers WHERE id=? AND company_id=?', r.id, req.user.company_id);
+    HS.remove(req.user.company_id, r, req.user.username);
     audit(req, 'customer_deleted', `${r.code} ${r.full_name}`);
     go(res, '/app/customers', 'ok', req.i.t('Deleted'));
   });
