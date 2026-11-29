@@ -1,4 +1,8 @@
 module.exports = {
+  'Hotspot users on the router': 'مستخدمو الهوتسبوت على الراوتر',
+  'Commands waiting': 'أوامر في الانتظار',
+  'Router errors in the log': 'أخطاء الراوتر في السجل',
+  'Hotspot users': 'مستخدمو الهوتسبوت',
   'Customer name': 'اسم العميل',
   'Speed profiles': 'بروفايلات السرعة',
   'Speed (upload/download)': 'السرعة (رفع/تحميل)',

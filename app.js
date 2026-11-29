@@ -153,6 +153,10 @@ function createApp(db, opts = {}) {
   // Two-factor is required for the super admin when REQUIRE_SUPER_2FA=1. A super admin without 2FA can still sign in with the
   // password, but can only reach the 2FA setup page (and logout) until it is enabled, so nobody gets locked out.
   const requireSuper2fa = opts.requireSuper2fa !== undefined ? opts.requireSuper2fa : process.env.REQUIRE_SUPER_2FA === '1';
+  // removed product areas: not reachable any more (the data stays in the database). Tests of the old code run with opts.legacyRoutes.
+  const GONE = /^\/app\/(customers|packages|cards|vouchers|reports|notifications|finance|expenses|billing|invoices|payments|subscription|audit)(\/|\.|$)|^\/app\/network\/(access-points|alerts|devices|fiber|groups|logs|main-routers|secondary-routers|switches|topology|wireless|sync|guard|capabilities|pppoe-add|pppoe-new|vouchers-push|sessions)(\/|$)|^\/app\/network\/?$/;
+  app.locals.legacyRoutes = !!opts.legacyRoutes;
+  if (!opts.legacyRoutes) app.use((req, res, next) => (GONE.test(req.path) ? res.status(404).type('text').send('Not found') : next()));
   app.use((req, res, next) => {
     const u = req.user;
     if (!requireSuper2fa || !u || u.role !== 'super_admin' || u.totp_on) return next();
@@ -350,9 +354,7 @@ ${field(t('Current password'), 'current', '', { type: 'password', req: true })}$
     const grp = (label, items) => `<details class="grp"${items.some(([, u]) => P0 === u || (u.length > 5 && P0.startsWith(u + '/')) || P0 === u) ? ' open' : ''}><summary>${t(label)}</summary>${items.map(([l, u]) => `<a href="${u}">${t(l)}</a>`).join('')}</details>`;
     const co0 = u.company_id ? q1('SELECT plan FROM companies WHERE id=?', u.company_id) : null, hm = (m) => !co0 || P.hasModule(co0, m);
     let h = `<a href="/app">${t('Dashboard')}</a>`;
-    if (can(u, 'customers.view')) h += `<a href="/app/customers">${t('Customers')}</a>`;
-    if (u.role === 'company_admin') h += `<a href="/app/packages">${t('Packages')}</a>` + (hm('vouchers') ? grp('Cards', [['Cards overview', '/app/cards'], ['All cards', '/app/cards/list'], ['Expired cards', '/app/cards/expired'], ['Sales reports', '/app/cards/sales'], ['Distributors', '/app/cards/distributors'], ['Create cards', '/app/vouchers'], ['Card templates', '/app/vouchers/templates']]) : '') + (hm('reports') ? `<a href="/app/reports">${t('Reports')}</a>` : '') + `<a href="/app/notifications">${t('Notifications')}</a><a href="/app/finance">${t('Finance')}</a>` + (hm('network') ? `<a href="/app/network/discovery">${t('Connect MikroTik')}</a><a href="/app/network/hotspot-new">${t('Add Hotspot User')}</a>` + grp('Network Management', DEV_PAGES.map(([k, l, u2]) => [l, u2])) : '') + grp('My Subscription', [['My Subscription', '/app/subscription'], ['My payments', '/app/payments']]);
-    if (can(u, 'audit.view')) h += `<a href="/app/audit">${t('Audit log')}</a>`;
+    if (u.role === 'company_admin' && hm('network')) h += `<a href="/app/network/hotspot-new">${t('Add Hotspot User')}</a><a href="/app/network/hotspot-profiles">${t('Speed profiles')}</a><a href="/app/network/discovery">${t('Connect MikroTik')}</a>`;
     return h;
   }
 
@@ -688,8 +690,9 @@ ${P.adminSubscriptionCard(req, c, co)}
     const co = q1('SELECT * FROM companies WHERE id=?', cid);
     const n = (sql, ...a) => q1(sql, cid, ...a).n;
     const stat = (v, l) => `<div class="stat"><b>${v}</b><span>${t(l)}</span></div>`;
-    res.send(page(c, 'Dashboard', `<h3>${t('Welcome')}, ${esc(req.user.name)} - ${esc(co.name)} ${badge(statusOf(co), t)}</h3><div class="grid">
-${stat(n('SELECT count(*) n FROM customers WHERE company_id=?'), 'Total customers')}${stat(n("SELECT count(*) n FROM customers WHERE company_id=? AND status='active'"), 'Active')}${stat(n("SELECT count(*) n FROM customers WHERE company_id=? AND payment_status='unpaid'"), 'Unpaid')}${stat(n("SELECT count(*) n FROM users WHERE company_id=? AND role='employee'"), 'Employees')}</div>${u_isAdmin(req) && hasMod(co, 'vouchers') ? cardsWidget(req, co, CARDS.summary(cid)) : ''}${u_isAdmin(req) ? RPT.dashboard(req) : ''}`, nav(req)));
+    const hsN = n("SELECT count(*) n FROM router_items WHERE kind='hs_user' AND company_id=?"), hpN = n("SELECT count(*) n FROM router_items WHERE kind='hs_profile' AND company_id=?"), pend = n("SELECT count(*) n FROM router_cmds WHERE company_id=? AND status IN ('queued','sent')".replace('company_id=? AND', 'company_id=? AND')), errN = n("SELECT count(*) n FROM router_logs WHERE company_id=? AND level='error'");
+    res.send(page(c, 'Dashboard', `<span data-live="1" hidden></span><h3>${t('Welcome')}, ${esc(req.user.name)} - ${esc(co.name)} ${badge(statusOf(co), t)}</h3><div class="grid">
+${stat(hsN, 'Hotspot users on the router')}${stat(hpN, 'Speed profiles')}${stat(pend, 'Commands waiting')}${stat(errN, 'Router errors in the log')}</div><div class="card"><a class="btn" style="color:#fff" href="/app/network/hotspot-new">${t('Add Hotspot User')}</a> <a class="btn sec" href="/app/network/router-users">${t('Hotspot users')}</a> <a class="btn sec" href="/app/network/commands">${t('Router Commands')}</a> <a class="btn sec" href="/app/network/router-log">${t('Router Log')}</a></div>`, nav(req)));
   });
   const custFields = (t, v = {}) => `<div class="row">${field(t('Full name'), 'full_name', v.full_name, { req: true })}${field(t('Phone'), 'phone', v.phone)}${field(t('WhatsApp'), 'whatsapp', v.whatsapp)}${field(t('Email'), 'email', v.email, { type: 'email' })}${field(t('Address'), 'address', v.address)}${field(t('Location'), 'location', v.location)}
 ${select(t('Account type'), 'account_type', v.account_type, [['individual', 'Individual'], ['business', 'Business']])}${select(t('Service type'), 'service_type', v.service_type, [['pppoe', 'PPPoE'], ['hotspot', 'Hotspot'], ['static', 'Static']])}${field(t('Package'), 'package', v.package)}${field(t('Username'), 'username', v.username)}${field(t('Hotspot password (optional, never shown)'), 'hs_password', '', { type: 'password' })}
