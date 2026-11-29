@@ -197,6 +197,11 @@ function extraScript(base, tok) {
 :if ([:len [/ip hotspot user find name=$u]]=0) do={:if ($qm>0) do={/ip hotspot user add name=$u password=$p profile=$pf limit-bytes-total=($qm*1048576) comment=$cm} else={/ip hotspot user add name=$u password=$p profile=$pf comment=$cm}
 :if ([/ip hotspot user get [find name=$u] profile]=$pf) do={:set ok ($ok+1)}}}
 :set mcV 1; :if ($ok=$n) do={:set mcV 2} else={:set mcV 3}}
+:if ($act="hsp_set") do={:local f [/ip hotspot user profile find name=$nm]
+:if ([:len $f]=0) do={/ip hotspot user profile add name=$nm rate-limit=$arg comment="mikrocloud"; :set mcV 1} else={:if ([/ip hotspot user profile get $f comment]="mikrocloud") do={/ip hotspot user profile set $f rate-limit=$arg; :set mcV 1}}
+:if ($mcV=1 && [/ip hotspot user profile get [find name=$nm] rate-limit]=$arg) do={:set mcV 2}}
+:if ($act="hsp_del") do={:local f [/ip hotspot user profile find name=$nm comment="mikrocloud"]
+:if ([:len $f]=1 && [:len [/ip hotspot user find profile=$nm]]=0) do={/ip hotspot user profile remove $f; :set mcV 1; :if ([:len [/ip hotspot user profile find name=$nm]]=0) do={:set mcV 2}}}
 :if ($act="hs_add") do={:local q [:find $arg "|"]; :local pf [:pick $arg 0 $q]; :local pw [:pick $arg ($q+1) [:len $arg]]; :if ($pf="") do={:set pf "default"}
 :if ([/ip hotspot user get [find name=$nm] profile]=$pf && [/ip hotspot user get [find name=$nm] password]=$pw) do={:set mcV 2}}
 } on-error={}
