@@ -70,6 +70,8 @@ body.ad .badge.pending{background:#fef3c7;color:#92400e}
 .kpi .ki{width:40px;height:40px;border-radius:10px;background:#eff6ff;color:#2563eb;display:flex;align-items:center;justify-content:center;flex:none}
 .kpi.w .ki{background:#fffbeb;color:#d97706}.kpi.b .ki{background:#fef2f2;color:#dc2626}.kpi.g .ki{background:#f0fdf4;color:#16a34a}
 .kpi b{display:block;font-size:22px;line-height:1.2;font-weight:600}.kpi small{display:block;color:var(--mut);font-size:12.5px}.kpi em{display:block;font-style:normal;color:var(--mut);font-size:11.5px}
+.kpis.c3{grid-template-columns:repeat(3,minmax(0,1fr))}.kpis.c2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.kpi.n{cursor:default}.kpi.n:hover{border-color:var(--bd);transform:none}
 .two{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:12px;margin-bottom:14px}
 .two{align-items:start}.two .card{margin:0}
 .ft{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
@@ -96,11 +98,11 @@ body.ad .badge.pending{background:#fef3c7;color:#92400e}
 .sum div{background:#fff;border:1px solid var(--bd);border-radius:10px;padding:12px 14px}.sum small{color:var(--mut);display:block;font-size:12.5px}.sum b{font-size:20px;font-weight:600}
 .pager a,.pager span{padding:4px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;color:var(--tx)}.pager span{background:#f1f5f9;color:var(--mut)}
 .empty{padding:26px;text-align:center;color:var(--mut)}
-@media(max-width:1100px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:1fr}}
+@media(max-width:1100px){.kpis.c3{grid-template-columns:repeat(2,minmax(0,1fr))}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.two{grid-template-columns:1fr}}
 @media(max-width:800px){body.ad .shell{grid-template-columns:1fr;margin:10px auto}body.ad header .menubtn{display:inline-flex}
 body.ad .side{display:none;position:fixed;inset:56px 0 0 auto;width:min(280px,86vw);z-index:60;border-radius:0;overflow:auto;top:56px}
 body.ad.nav-open .side{display:block}.kpis{grid-template-columns:1fr 1fr}.kpi{padding:10px}.kpi b{font-size:18px}}
-@media(max-width:480px){.kpis{grid-template-columns:1fr}}
+@media(max-width:480px){.kpis.c3,.kpis.c2{grid-template-columns:1fr}.kpis{grid-template-columns:1fr}}
 `;
 
 const ACTIONS = {
@@ -112,6 +114,7 @@ const ACTIONS = {
   customer_updated: 'Subscriber updated', customer_deleted: 'Subscriber deleted', customers_exported: 'Subscribers exported', employee_created: 'Employee added',
   employee_deleted: 'Employee deleted', employee_updated: 'Employee updated', limit_blocked: 'Limit reached', view_as_client: 'Viewed as client', view_as_client_end: 'Ended client view', device_auto_sync: 'Router auto sync', device_deleted: 'Device deleted', device_created: 'Device added', package_created: 'Package created', voucher_batch_created: 'Card batch created', voucher_batch_exported: 'Card batch exported', voucher_batch_printed: 'Card batch printed', voucher_sold: 'Card sold', voucher_used: 'Card used', voucher_template_created: 'Card template created', customer_renewed: 'Subscriber renewed', invoice_paid: 'Invoice paid', invoice_voided: 'Invoice voided', payment_approved: 'Payment approved', payment_collected: 'Payment collected', payment_submitted: 'Payment submitted', payment_method_created: 'Payment method added', payment_method_enabled: 'Payment method enabled', payment_method_disabled: 'Payment method disabled', plan_updated: 'Plan updated', plan_requested: 'Plan change requested', plan_request_approved: 'Plan change approved', expense_added: 'Expense added', expense_deleted: 'Expense deleted', backup_auto: 'Automatic backup', backup_manual: 'Manual backup', '2fa_enabled': 'Two-factor enabled'
 };
+const kpi = (icon, cls, n, label, sub) => `<div class="kpi ${cls}"><span class="ki">${ico(icon, 20)}</span><span><b>${n}</b><small>${label}</small>${sub ? `<em>${sub}</em>` : ''}</span></div>`;
 const dtl = (s, rtl) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/^company (\d+)/, (m, n) => (rtl ? 'عميل ' : 'client ') + n);
 const actionLabel = (a, t) => (ACTIONS[a] ? t(ACTIONS[a]) : t(String(a || '')));
 
@@ -124,4 +127,4 @@ function pager(base, page, pages, t) {
   const u = (p) => `${base}${base.includes('?') ? '&' : '?'}page=${p}`;
   return `<div class="pager" style="display:flex;gap:8px;align-items:center;padding:12px 18px">${page > 1 ? `<a href="${u(page - 1)}">${t('Previous')}</a>` : ''}<span>${page} / ${pages}</span>${page < pages ? `<a href="${u(page + 1)}">${t('Next')}</a>` : ''}</div>`;
 }
-module.exports = { ico, css, dtl, actionLabel, bars, pager };
+module.exports = { ico, css, kpi, dtl, actionLabel, bars, pager };
