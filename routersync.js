@@ -2,6 +2,7 @@
 // allowlisted command queue the router pulls. The platform never connects to the router.
 const crypto = require('node:crypto');
 const { esc, page, csrfField } = require('./views');
+const makeKeys = require('./routerkeys');
 const { KINDS, XKINDS, fullScript, extraScript, extraLine, guardScript, guardLine, installLine } = require('./installer');
 
 const NAME = /^[A-Za-z0-9._@-]{1,64}$/;
@@ -25,6 +26,7 @@ const rtStatus = (lastOk) => {
 function init(h, P, shared) {
   const { app, q, q1, run, audit, ctx, go, needAdmin, nav, deny } = h;
   const enc = h.S.enc, dec = h.S.dec;
+  const RK = makeKeys(q, q1, run, enc, dec);
   // voucher chunk: arg is "profile|quotaMb|enc(user:pass/user:pass...)"; users and passwords use only letters, digits . _ @ -
   const batchWire = (arg) => {
     try {
@@ -46,11 +48,12 @@ function init(h, P, shared) {
     const { kv, rs } = parseKV(typeof req.body === 'string' ? req.body : '');
     const tk = String(kv.token || '');
     if (!/^mc_[0-9a-f]{48}$/.test(tk) || (hits.get('bad:' + req.ip) || []).length > 20) { tooMany('bad:' + req.ip, 1e9); res.status(403).type('text').send('invalid key'); return null; }
-    const co = q1('SELECT * FROM companies WHERE enroll_hash=?', sha(tk));
+    const own = RK.owner(tk), co = own && own.co;
     if (!co) { tooMany('bad:' + req.ip, 20); res.status(403).type('text').send('invalid key'); return null; }
     if (['suspended', 'expired', 'cancelled'].includes(co.status) || !P.hasModule(co, 'network')) { res.status(403).type('text').send('not allowed'); return null; }
     if (tooMany('co:' + co.id, 90)) { res.status(429).type('text').send('slow down'); return null; }
     const mac = clean(kv.mac, 17).toUpperCase(), name = clean(kv.name, 80);
+    if (own.rk && own.rk.mac && mac && mac !== own.rk.mac) { res.status(403).type('text').send('this key belongs to another router'); return null; }
     let d = MACRE.test(mac) ? q1('SELECT * FROM devices WHERE company_id=? AND mac=?', co.id, mac) : null;
     if (!d && name) d = q1("SELECT * FROM devices WHERE company_id=? AND name=? AND manufacturer='MikroTik' ORDER BY id LIMIT 1", co.id, name);
     if (!d) { res.status(404).type('text').send('router not enrolled yet'); return null; }
@@ -63,7 +66,7 @@ function init(h, P, shared) {
     if (tooMany('ip:' + req.ip, 60)) return res.status(429).type('text').send('slow down');
     const m = /^(mc_[0-9a-f]{48})\.(fw\.|x\.)?rsc$/.exec(String(req.params.f || ''));
     if (!m) { tooMany('bad:' + req.ip, 20); return res.status(404).type('text').send('not found'); }
-    const co = m ? q1('SELECT * FROM companies WHERE enroll_hash=?', sha(m[1])) : null;
+    const own = RK.owner(m[1]), co = own && own.co;
     if (!co || ['suspended', 'expired', 'cancelled'].includes(co.status) || !P.hasModule(co, 'network')) { tooMany('bad:' + req.ip, 20); return res.status(200).type('text').send(':put "MikroCloud: this install key is not valid (wrong key, client suspended, or the plan has no router module). Nothing was changed. Copy a new line from the Connect page."\n'); }
     if (!m[2]) { const v = String(req.query.v || '').replace(/[^0-9a-zA-Z.\-]/g, '').slice(0, 20), sr = String(req.query.s || '').replace(/[^0-9A-Za-z]/g, '').slice(0, 24); try { run("INSERT INTO audit_log(company_id,user_id,action,detail,ip) VALUES(?,?,?,?,?)", co.id, null, 'router_install_fetched', `RouterOS ${v || '?'} serial ${sr || '?'}`, req.ip); } catch (e) {} }
     res.type('text').send(m[2] === 'fw.' ? guardScript(publicBase(req), m[1]) : m[2] === 'x.' ? extraScript(publicBase(req), m[1]) : fullScript(publicBase(req), m[1]));
@@ -332,7 +335,7 @@ ${p.info.length ? `<details><summary class="mut">${t('Not changed')} (${p.info.l
 ${p.items.length ? `<form method="post" action="/app/network/sync/apply">${csrfField(c)}<input type="hidden" name="device" value="${r.id}"><button class="btn">${t('Apply these changes')} (${p.items.length})</button></form>` : ''}</div>`; }).join('');
     res.set('Cache-Control', 'no-store');
     res.send(wrap(req, 'Cloud Sync', `<div class="card"><h3>${t('Cloud sync')}</h3><p class="mut">${t('Preview of what the system would change on the router. Nothing runs until you apply it. Applied changes are queued and the router runs them within a minute. Nothing is ever deleted from the router, and only speed profiles, subscriber profile and enable/disable are synced. Creating a new PPPoE user needs its password and is not done yet.')}</p>
-<form method="post" action="/app/network/sync/auto">${csrfField(c)}<input type="hidden" name="on" value="${auto ? 0 : 1}"><p>${t('Automatic sync')}: <b>${auto ? t('On') : t('Off')}</b> <button class="btn sec">${auto ? t('Turn off') : t('Turn on')}</button></p></form></div><div class="card"><h3>${t('Internet guard (optional)')}</h3><p class="mut">${t('Needs the separate guard install line (see the link below). Every minute the router sends its active hotspot and PPPoE sessions. Users who are not in this system (a customer with an active subscription, or a valid card) are listed. In log mode nothing is cut. In cut mode they are disconnected and blocked by a MikroCloud firewall rule.')}</p><form method="post" action="/app/network/guard" onsubmit="${guardMode(cid) === 'kick' ? '' : `return confirm('${esc(t('Cut mode will disconnect every active user who is not registered in this system. Continue?'))}')`}">${csrfField(c)}<input type="hidden" name="mode" value="${guardMode(cid) === 'kick' ? 'log' : 'kick'}"><p>${t('Mode')}: <b>${guardMode(cid) === 'kick' ? t('CUT unregistered users') : t('LOG only')}</b> <button class="btn sec">${guardMode(cid) === 'kick' ? t('Switch to log only') : t('Switch to cut mode')}</button></p></form></div>${blocks || `<div class="card"><p class="mut">${t('No router is linked yet.')}</p></div>`}`));
+<form method="post" action="/app/network/sync/auto">${csrfField(c)}<input type="hidden" name="on" value="${auto ? 0 : 1}"><p>${t('Automatic sync')}: <b>${auto ? t('On') : t('Off')}</b> <button class="btn sec">${auto ? t('Turn off') : t('Turn on')}</button></p></form></div><div class="card"><h3>${t('Internet guard (optional)')}</h3><p class="mut">${t('The guard is installed with the normal install line from the Connect MikroTik page. Every minute the router sends its active hotspot and PPPoE sessions. Users who are not in this system (a customer with an active subscription, or a valid card) are listed. In log mode nothing is cut. In cut mode they are disconnected and blocked by a MikroCloud firewall rule.')}</p><form method="post" action="/app/network/guard" onsubmit="${guardMode(cid) === 'kick' ? '' : `return confirm('${esc(t('Cut mode will disconnect every active user who is not registered in this system. Continue?'))}')`}">${csrfField(c)}<input type="hidden" name="mode" value="${guardMode(cid) === 'kick' ? 'log' : 'kick'}"><p>${t('Mode')}: <b>${guardMode(cid) === 'kick' ? t('CUT unregistered users') : t('LOG only')}</b> <button class="btn sec">${guardMode(cid) === 'kick' ? t('Switch to log only') : t('Switch to cut mode')}</button></p></form></div>${blocks || `<div class="card"><p class="mut">${t('No router is linked yet.')}</p></div>`}`));
   });
   app.post('/app/network/guard', needAdmin, gate, (req, res) => {
     const t = req.i.t, cid = req.user.company_id, on = req.body && req.body.mode === 'kick';

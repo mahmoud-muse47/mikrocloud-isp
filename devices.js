@@ -3,6 +3,7 @@ const { esc, page, csrfField, field, select } = require('./views');
 const { ROUTER_CATS, AP_CATS } = require('./plans');
 const RS = require('./routersync');
 const INST = require('./installer');
+const makeKeys = require('./routerkeys');
 
 const CATS = [
   ['main_router', 'Main MikroTik Router'], ['secondary_router', 'Secondary MikroTik Router'], ['core_router', 'Core Router'], ['edge_router', 'Edge Router'],
@@ -28,6 +29,7 @@ function init(h, P) {
   const { app, db, q, q1, run, audit, ctx, go, deny, needAdmin, nav } = h;
 
   const encrypt = h.S.enc, decrypt = h.S.dec;
+  const RK = makeKeys(q, q1, run, encrypt, decrypt);
 
   const catLabel = (d, t) => { const c = CATS.find((x) => x[0] === d.category); return c ? t(c[1]) : String(d.category).replace(/^custom:/, ''); };
   // status is derived ONLY from heartbeat results: never "online" just because a record exists
@@ -242,28 +244,31 @@ ${kv('Credentials', d.cred_enc ? `${d.cred_user} / ******** (${t('encrypted')})`
   const linkCard = (cid, t) => { const L = linkInfo(cid); return `<div class="card"><h3>${dotHtml(L.st, t, true)} ${t('Router connection')}: <b>${t(STL[L.st])}</b></h3>
 <p class="mut">${L.st === 'none' ? t('No router has linked yet. Paste the install line below into the MikroTik terminal.') : `${t('Last seen')}: ${ago(L.ago, t)} &middot; ${t('Last data sync')}: ${ago(L.sync, t)} &middot; ${t('Last command result')}: ${ago(L.ack, t)}`}</p></div>`; };
   function connectPage(req, shown) {
-    const t = req.i.t, c = ctx(req), base = RS.publicBase(req);
-    const tk = companyToken(req.user.company_id, false), sc = INST.fullScript(base, tk), line = INST.installLine(base, tk);
-    const n = q1('SELECT COUNT(*) AS n FROM devices WHERE company_id=?', req.user.company_id).n;
-    return page(c, 'Connect MikroTik', sub(req, 'discovery', `${linkCard(req.user.company_id, t)}<div class="card"><h3>${t('Connect your MikroTik (automatic)')}</h3>
-<ol><li>${t('Open WinBox or SSH and open New Terminal on your MikroTik.')}</li><li>${t('Copy the install line below, paste it into the terminal and press Enter.')}</li><li>${t('The terminal prints the checks. LINKED OK means the router is registered; if it prints FAILED, it also prints the reason and the fix. The status above turns green within a minute.')}</li></ol>
-<textarea id="mcscript" readonly rows="3" style="width:100%;font-family:monospace;direction:ltr;text-align:left" onfocus="this.select()">${esc(line)}</textarea>
-<p><button class="btn" type="button" onclick="var e=document.getElementById('mcscript');e.select();navigator.clipboard&&navigator.clipboard.writeText(e.value);this.textContent='${esc(t('Copied'))}'">${t('Copy install line')}</button></p>
-<p class="mut">${t('The line contains the private link key of this client. Do not share it. If it leaks, generate a new one: the old key stops working immediately.')}</p>
-<form method="post" action="/app/network/connect/rotate" onsubmit="return confirm('${esc(t('The old script will stop working. Continue?'))}')">${csrfField(c)}<button class="btn">${t('Generate new key')}</button></form>
-<p class="mut">${t('Devices registered so far')}: ${n}. ${t('Works on RouterOS 6 and 7. The router needs internet access. The platform cannot reach private networks, so the router calls the platform, never the other way round.')}</p></div>
-<details class="card"><summary>${t('Show the full script (about')} ${(sc.length / 1024).toFixed(1)} KB)</summary><textarea readonly rows="14" style="width:100%;font-family:monospace;direction:ltr;text-align:left" onfocus="this.select()">${esc(sc)}</textarea></details>
+    const t = req.i.t, c = ctx(req), base = RS.publicBase(req), cid = req.user.company_id;
+    const keys = RK.list(cid), STK = { unused: 'Waiting for the router', linked: 'Linked', expired: 'Expired (not used in time)', revoked: 'Revoked' };
+    const n = q1('SELECT COUNT(*) AS n FROM devices WHERE company_id=?', cid).n;
+    const cards = keys.map((k) => { const live = k.state === 'unused' || k.state === 'linked', open = String(shown) === String(k.id);
+      const line = live ? INST.installLine(base, RK.plain(cid, k.id)) : '';
+      return `<div class="card"><h3>${esc(k.name)} <span class="mut">&middot; ${t(STK[k.state])}${k.ident ? ' &middot; ' + esc(k.ident) : ''}</span></h3>
+${live ? `<details${open ? ' open' : ''}><summary>${t('Show the install line')}</summary><p class="mut">${t('Copy this line, paste it into the MikroTik terminal and press Enter once. It works for this router only.')}</p><textarea id="mc${k.id}" readonly rows="3" style="width:100%;font-family:monospace;direction:ltr;text-align:left" onfocus="this.select()">${esc(line)}</textarea>
+<p><button class="btn" type="button" onclick="var e=document.getElementById('mc${k.id}');e.select();navigator.clipboard&&navigator.clipboard.writeText(e.value);this.textContent='${esc(t('Copied'))}'">${t('Copy install line')}</button></p></details>
+<details><summary>${t('Show the full script (about')} ${(INST.fullScript(base, RK.plain(cid, k.id)).length / 1024).toFixed(1)} KB)</summary><textarea readonly rows="14" style="width:100%;font-family:monospace;direction:ltr;text-align:left" onfocus="this.select()">${esc(INST.fullScript(base, RK.plain(cid, k.id)))}</textarea></details>` : `<p class="mut">${t('This key no longer works. Create a new install line below.')}</p>`}
+${k.state === 'revoked' ? '' : `<form method="post" action="/app/network/connect/revoke" onsubmit="return confirm('${esc(t('This install line will stop working immediately. Continue?'))}')">${csrfField(c)}<input type="hidden" name="id" value="${k.id}"><button class="btn sec">${t('Revoke this key')}</button></form>`}</div>`; }).join('');
+    return page(c, 'Connect MikroTik', sub(req, 'discovery', `${linkCard(cid, t)}<div class="card"><h3>${t('Connect your MikroTik (automatic)')}</h3>
+<ol><li>${t('Type a name for the router and press Create install line.')}</li><li>${t('Open WinBox or SSH, open New Terminal, paste the line and press Enter once.')}</li><li>${t('The terminal prints the checks. LINKED OK means the router is registered; if it prints FAILED, it also prints the reason and the fix. The status above turns green within a minute.')}</li></ol>
+<form method="post" action="/app/network/connect/new">${csrfField(c)}<input name="name" maxlength="60" required placeholder="${esc(t('Router name'))}" style="min-width:220px"> <button class="btn">${t('Create install line')}</button></form>
+<p class="mut">${t('Each router gets its own random key. A key links to the first router that uses it and is refused on any other router. An unused key expires after a few days.')} ${t('Devices registered so far')}: ${n}. ${t('Works on RouterOS 6 and 7. The router needs internet access. The platform cannot reach private networks, so the router calls the platform, never the other way round.')}</p></div>${cards}
 <details class="card"><summary>${t('Advanced: add a device manually')}</summary><p class="mut">${t('Only for devices that cannot run the script (for example a switch with no neighbor data).')}</p><a class="btn" style="color:#fff" href="/app/network/devices/new">${t('Add Network Device')}</a></details>`), nav(req));
   }
-
-  app.get('/app/network/guard-install', needAdmin, gate, (req, res) => {
-    const t = req.i.t, c = ctx(req), base = RS.publicBase(req), tk = companyToken(req.user.company_id, false), gline = INST.guardLine(base, tk);
-    res.set('Cache-Control', 'no-store');
-    res.send(page(c, 'Internet guard install', sub(req, 'rsync', `<div class="card"><h3>${t('Internet guard (optional, separate from the main install)')}</h3><p class="mut">${t('Paste this only after the router shows LINKED OK on the Connect page. It adds one firewall rule and a guard that starts in log mode: it only writes to the router log and cuts nobody. Switch to cut mode later from Cloud Sync. It makes a backup first and prints a one-line undo.')}</p>
-<textarea id="mcguard" readonly rows="3" style="width:100%;font-family:monospace;direction:ltr;text-align:left" onfocus="this.select()">${esc(gline)}</textarea>
-<p><button class="btn" type="button" onclick="var e=document.getElementById('mcguard');e.select();navigator.clipboard&&navigator.clipboard.writeText(e.value);this.textContent='${esc(t('Copied'))}'">${t('Copy guard install line')}</button> <a class="btn sec" href="/app/network/sync">${t('Back')}</a></p></div>`), nav(req)));
+  app.post('/app/network/connect/new', needAdmin, gate, (req, res) => {
+    const id = RK.create(req.user.company_id, req.body.name);
+    if (!id) return go(res, '/app/network/discovery', 'err', req.i.t('Too many keys. Revoke one first.'));
+    audit(req, 'router_key_created', clean(req.body.name, 60)); go(res, '/app/network/discovery?k=' + id);
   });
-  app.get('/app/network/discovery', needAdmin, gate, (req, res) => { res.set('Cache-Control', 'no-store'); res.send(connectPage(req)); });
+  app.post('/app/network/connect/revoke', needAdmin, gate, (req, res) => {
+    RK.revoke(req.user.company_id, parseInt(req.body.id, 10) || 0); audit(req, 'router_key_revoked', String(parseInt(req.body.id, 10) || '')); go(res, '/app/network/discovery', 'ok', req.i.t('Saved'));
+  });
+  app.get('/app/network/discovery', needAdmin, gate, (req, res) => { res.set('Cache-Control', 'no-store'); res.send(connectPage(req, req.query.k)); });
   app.get('/app/network/connect', needAdmin, gate, (req, res) => go(res, '/app/network/discovery'));
   app.post('/app/network/connect/rotate', needAdmin, gate, (req, res) => { companyToken(req.user.company_id, true); audit(req, 'device_link_key_rotated', ''); go(res, '/app/network/discovery', 'ok', req.i.t('Saved')); });
 
@@ -311,11 +316,12 @@ ${kv('Credentials', d.cred_enc ? `${d.cred_user} / ******** (${t('encrypted')})`
     const tk = String(kv.token || '');
     if (!/^mc_[0-9a-f]{48}$/.test(tk)) { tooMany('bad:' + req.ip, 1e9); return res.status(403).type('text').send('invalid key'); }
     if ((hits.get('bad:' + req.ip) || []).length > 20) return res.status(429).type('text').send('slow down');
-    const co = q1('SELECT * FROM companies WHERE enroll_hash=?', tokHash(tk));
+    const own = RK.owner(tk), co = own && own.co;
     if (!co) { tooMany('bad:' + req.ip, 20); return res.status(403).type('text').send('invalid key'); }
     if (['suspended', 'expired', 'cancelled'].includes(co.status) || !P.hasModule(co, 'network')) return res.status(403).type('text').send('not allowed');
     if (tooMany('co:' + co.id, 30)) return res.status(429).type('text').send('slow down');
     const cid = co.id, mac = txt(kv.mac, 17);
+    if (!RK.bind(own.rk, txt(kv.serial, 60), mac)) return res.status(403).type('text').send('this key belongs to another router');
     const hadRouter = q1("SELECT COUNT(*) AS n FROM devices WHERE company_id=? AND category IN ('main_router','core_router','edge_router')", cid).n;
     const self = { name: txt(kv.name, 80) || 'MikroTik', model: txt(kv.board, 80), firmware: txt(kv.version, 60), serial: txt(kv.serial, 60), mac, ip: String(req.ip || '').replace(/^::ffff:/, '').slice(0, 45), cat: hadRouter ? 'secondary_router' : 'main_router' };
     const existing = mac && MACRE.test(mac) ? q1('SELECT category FROM devices WHERE company_id=? AND mac=?', cid, mac.toUpperCase()) : null;

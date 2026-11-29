@@ -101,6 +101,11 @@ CREATE TABLE IF NOT EXISTS router_cmds(
   action TEXT NOT NULL, target TEXT NOT NULL, arg TEXT DEFAULT '', status TEXT NOT NULL DEFAULT 'queued', result TEXT DEFAULT '', created_by TEXT DEFAULT '',
   created_at TEXT NOT NULL DEFAULT (datetime('now')), sent_at TEXT, done_at TEXT);
 CREATE INDEX IF NOT EXISTS idx_router_cmds_dev ON router_cmds(device_id, status);
+CREATE TABLE IF NOT EXISTS router_keys(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE, name TEXT NOT NULL DEFAULT '',
+  key_hash TEXT NOT NULL UNIQUE, key_enc TEXT NOT NULL DEFAULT '', ident TEXT NOT NULL DEFAULT '', mac TEXT NOT NULL DEFAULT '',
+  revoked INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL DEFAULT (datetime('now')), expires_at TEXT, bound_at TEXT, last_used_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_router_keys_co ON router_keys(company_id);
 `);
 
   for (const [col, def] of [['billing_period', "TEXT DEFAULT 'monthly'"], ['enroll_hash', "TEXT DEFAULT ''"], ['enroll_enc', "TEXT DEFAULT ''"], ['enroll_at', 'TEXT'], ['price_paid', 'REAL DEFAULT 0'], ['currency', "TEXT DEFAULT 'EGP'"], ['sub_start', 'TEXT'], ['limit_overrides', "TEXT DEFAULT '{}'"], ['logo', "TEXT DEFAULT ''"], ['legal_name', "TEXT DEFAULT ''"], ['phone2', "TEXT DEFAULT ''"], ['website', "TEXT DEFAULT ''"], ['tax_no', "TEXT DEFAULT ''"], ['description', "TEXT DEFAULT ''"], ['stamp', "TEXT DEFAULT ''"], ['brand_color', "TEXT DEFAULT '#2563eb'"], ['brand_color2', "TEXT DEFAULT '#0f172a'"], ['invoice_footer', "TEXT DEFAULT ''"], ['support_info', "TEXT DEFAULT ''"], ['logo_h', 'INTEGER DEFAULT 48'], ['suspended_until', 'TEXT']]) {
