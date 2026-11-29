@@ -126,6 +126,7 @@ $say m="[FAIL 4/4] could not register with MikroCloud."
 :local okp 1
 :do {:if ([:len [/file find name="mikrocloud-before.backup"]]=0) do={/system backup save name=mikrocloud-before; :put "Config backup saved: mikrocloud-before.backup"} else={:put "Config backup already exists (kept): mikrocloud-before.backup"}} on-error={:put "[WARN] backup not saved, continuing (nothing is changed except the MikroCloud script)"}
 :put ("[OK 1/4] RouterOS ".[/system resource get version]." ready")
+:if ([:tonum [:pick [/system resource get version] 0 1]]<6) do={:set okp 0; :put "[FAIL 1/4] RouterOS is older than 6. Update it first."}
 :put "[RUN 2/4] Checking the connection to MikroCloud..."
 :do {:resolve "${host}"} on-error={:set okp 0; :put "[FAIL 2/4] DNS cannot resolve ${host}. Fix: /ip dns set servers=8.8.8.8 allow-remote-requests=yes"}
 :do {:if ([/system device-mode get fetch]=false) do={:set okp 0; :put "[FAIL 2/4] device-mode blocks fetch/scheduler. Run /system device-mode update fetch=yes scheduler=yes and confirm on the device"}} on-error={}
@@ -298,7 +299,7 @@ function guardScript(base, tok) {
 `;
 }
 const guardLine = (base, tok) => `/tool fetch url="${base}/r/${tok}.fw.rsc" dst-path=mcfw.rsc; :delay 2s; /import mcfw.rsc; /file remove mcfw.rsc`;
-const installLine = (base, tok) => `/tool fetch url="${base}/r/${tok}.rsc" dst-path=mc.rsc; :delay 2s; /import mc.rsc; /file remove mc.rsc`;
+const installLine = (base, tok) => `:local v [/system resource get version]; :set v [:pick $v 0 [:find ($v." ") " "]]; :local s ""; :do {:set s [/system routerboard get serial-number]} on-error={}; /tool fetch url=("${base}/r/${tok}.rsc?v=".$v."&s=".$s) dst-path=mc.rsc; :delay 2s; /import mc.rsc; /file remove mc.rsc`;
 const rtStatus = (lastOk) => {
   if (!lastOk) return { st: 'none', ago: null };
   const m = Math.max(0, (Date.now() - new Date(String(lastOk).replace(' ', 'T') + 'Z').getTime()) / 60000);
@@ -347,6 +348,7 @@ function init(h, P, shared) {
     const m = /^(mc_[0-9a-f]{48})\.(fw\.|x\.)?rsc$/.exec(String(req.params.f || ''));
     const co = m ? q1('SELECT * FROM companies WHERE enroll_hash=?', sha(m[1])) : null;
     if (!co || ['suspended', 'expired', 'cancelled'].includes(co.status) || !P.hasModule(co, 'network')) { tooMany('bad:' + req.ip, 20); return res.status(404).type('text').send('not found'); }
+    if (!m[2]) { const v = String(req.query.v || '').replace(/[^0-9a-zA-Z.\-]/g, '').slice(0, 20), sr = String(req.query.s || '').replace(/[^0-9A-Za-z]/g, '').slice(0, 24); try { run("INSERT INTO audit_log(company_id,user_id,action,detail,ip) VALUES(?,?,?,?,?)", co.id, null, 'router_install_fetched', `RouterOS ${v || '?'} serial ${sr || '?'}`, req.ip); } catch (e) {} }
     res.type('text').send(m[2] === 'fw.' ? guardScript(publicBase(req), m[1]) : m[2] === 'x.' ? extraScript(publicBase(req), m[1]) : fullScript(publicBase(req), m[1]));
   });
   // ---- router pushes a list (chunked). final=1 on the last chunk removes rows not seen in this batch.

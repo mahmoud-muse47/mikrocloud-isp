@@ -17,6 +17,7 @@ module.exports = {
   'Audit log': 'سجل التدقيق',
   'Ended client view': 'إنهاء عرض العميل',
   'Router auto sync': 'مزامنة الراوتر تلقائيا',
+  'Router install line fetched': 'الراوتر حمّل سطر التثبيت',
   'Device deleted': 'حذف جهاز',
   'Device added': 'إضافة جهاز',
   'Package created': 'إنشاء باقة',
