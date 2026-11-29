@@ -286,6 +286,6 @@ function guardScript(base, tok) {
 `;
 }
 const guardLine = (base, tok) => `/tool fetch url="${base}/r/${tok}.fw.rsc" dst-path=mcfw.rsc; :delay 2s; /import mcfw.rsc; /file remove mcfw.rsc`;
-const installLine = (base, tok) => `:local v [/system resource get version]; :set v [:pick $v 0 [:find ($v." ") " "]]; :local s ""; :do {:set s [/system routerboard get serial-number]} on-error={}; /tool fetch url=("${base}/r/${tok}.rsc?v=".$v."&s=".$s) dst-path=mc.rsc; :delay 2s; /import mc.rsc; /file remove mc.rsc`;
+const installLine = (base, tok) => `:local v [/system resource get version]; :set v [:pick $v 0 [:find ($v." ") " "]]; :local s ""; :do {:set s [/system routerboard get serial-number]} on-error={}; /tool fetch url=("${base}/r/${tok}.rsc\\?v=".$v."&s=".$s) dst-path=mc.rsc; :delay 2s; /import mc.rsc; /file remove mc.rsc`;
 
 module.exports = { KINDS, XKINDS, fullScript, extraScript, extraLine, guardScript, guardLine, installLine };
