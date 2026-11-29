@@ -50,6 +50,9 @@ body.ad td .btn,body.ad td button{padding:4px 9px;font-size:12.5px}
 body.ad td .btn.sec,body.ad td button.sec{white-space:nowrap}
 body.ad tbody tr:hover td,body.ad table tr:hover td{background:#f8fafc}
 body.ad .tbl{padding:0;overflow-x:auto}
+body.ad table.cl{font-size:13px}body.ad table.cl th,body.ad table.cl td{padding:8px 6px}body.ad table.cl td:nth-child(5){overflow-wrap:anywhere;min-width:110px}body.ad table.cl td .badge{white-space:nowrap}body.ad table.cl td:nth-child(7){white-space:nowrap}body.ad table.cl th{white-space:normal}
+body.ad .ph h1.pt .badge{vertical-align:middle;margin-inline-start:6px}
+body.ad .qa form{display:inline-block;margin:0}body.ad .qa button{padding:7px 12px;font-size:13px}
 body.ad .card.tbl>h3{padding:14px 18px 0}
 body.ad input,body.ad select,body.ad textarea{border-radius:7px;padding:8px 10px;min-height:36px;border-color:#cbd5e1}
 body.ad input:focus,body.ad select:focus,body.ad textarea:focus,body.ad button:focus-visible,body.ad a:focus-visible{outline:2px solid #93c5fd;outline-offset:1px}
@@ -107,8 +110,9 @@ const ACTIONS = {
   password_reset_link_issued: 'Reset link issued', password_reset_completed: 'Password reset completed', password_set_by_admin: 'Password set by admin',
   password_change_failed: 'Password change failed', logout_other_sessions: 'Other sessions signed out', customer_created: 'Subscriber added',
   customer_updated: 'Subscriber updated', customer_deleted: 'Subscriber deleted', customers_exported: 'Subscribers exported', employee_created: 'Employee added',
-  employee_deleted: 'Employee deleted', employee_updated: 'Employee updated', limit_blocked: 'Limit reached', view_as_client: 'Viewed as client'
+  employee_deleted: 'Employee deleted', employee_updated: 'Employee updated', limit_blocked: 'Limit reached', view_as_client: 'Viewed as client', view_as_client_end: 'Ended client view', device_auto_sync: 'Router auto sync', device_deleted: 'Device deleted', device_created: 'Device added', package_created: 'Package created', voucher_batch_created: 'Card batch created', voucher_batch_exported: 'Card batch exported', voucher_batch_printed: 'Card batch printed', voucher_sold: 'Card sold', voucher_used: 'Card used', voucher_template_created: 'Card template created', customer_renewed: 'Subscriber renewed', invoice_paid: 'Invoice paid', invoice_voided: 'Invoice voided', payment_approved: 'Payment approved', payment_collected: 'Payment collected', payment_submitted: 'Payment submitted', payment_method_created: 'Payment method added', payment_method_enabled: 'Payment method enabled', payment_method_disabled: 'Payment method disabled', plan_updated: 'Plan updated', plan_requested: 'Plan change requested', plan_request_approved: 'Plan change approved', expense_added: 'Expense added', expense_deleted: 'Expense deleted', backup_auto: 'Automatic backup', backup_manual: 'Manual backup', '2fa_enabled': 'Two-factor enabled'
 };
+const dtl = (s, rtl) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;').replace(/^company (\d+)/, (m, n) => (rtl ? 'عميل ' : 'client ') + n);
 const actionLabel = (a, t) => (ACTIONS[a] ? t(ACTIONS[a]) : t(String(a || '')));
 
 function bars(rows, fmt) {
@@ -120,4 +124,4 @@ function pager(base, page, pages, t) {
   const u = (p) => `${base}${base.includes('?') ? '&' : '?'}page=${p}`;
   return `<div class="pager" style="display:flex;gap:8px;align-items:center;padding:12px 18px">${page > 1 ? `<a href="${u(page - 1)}">${t('Previous')}</a>` : ''}<span>${page} / ${pages}</span>${page < pages ? `<a href="${u(page + 1)}">${t('Next')}</a>` : ''}</div>`;
 }
-module.exports = { ico, css, actionLabel, bars, pager };
+module.exports = { ico, css, dtl, actionLabel, bars, pager };
