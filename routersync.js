@@ -19,8 +19,18 @@ const KINDS = {
   ppp_profile: ['PPP profiles', '/ppp profile', [['name', 'name'], ['service', 'rate-limit'], ['comment', 'comment']]],
   dhcp: ['DHCP leases', '/ip dhcp-server lease', [['address', 'address'], ['mac', 'mac-address'], ['name', 'host-name'], ['service', 'status'], ['comment', 'comment']]],
 };
-const ACTIONS = { ppp_disable: 'ppp_secret', ppp_enable: 'ppp_secret', ppp_kick: 'ppp_active', ppp_profile: 'ppp_secret', hs_disable: 'hs_user', hs_enable: 'hs_user', hs_kick: 'hs_active', hs_add: 'hs_user', prof_set: 'ppp_profile' };
-const ACTION_LABEL = { ppp_disable: 'Disable PPPoE user', ppp_enable: 'Enable PPPoE user', ppp_kick: 'Disconnect PPPoE session', ppp_profile: 'Change PPPoE profile', hs_disable: 'Disable hotspot user', hs_enable: 'Enable hotspot user', hs_kick: 'Disconnect hotspot session', hs_add: 'Create or update hotspot user', prof_set: 'Create or update speed profile' };
+// extra read-only lists reported by the optional second script (mikrocloud-x); kept out of the main agent to keep it small
+const XKINDS = {
+  sys_info: ['System info', '/system resource', [['name', 'architecture-name'], ['profile', 'version'], ['service', 'board-name'], ['address', 'cpu']]],
+  sys_pkg: ['Installed packages', '/system package', [['name', 'name'], ['profile', 'version'], ['disabled', 'disabled']]],
+  hs_server: ['Hotspot servers', '/ip hotspot', [['name', 'name'], ['profile', 'profile'], ['service', 'interface'], ['address', 'address-pool'], ['disabled', 'disabled']]],
+  ppp_server: ['PPPoE servers', '/interface pppoe-server server', [['name', 'service-name'], ['profile', 'default-profile'], ['service', 'interface'], ['disabled', 'disabled']]],
+  ip_pool: ['IP pools', '/ip pool', [['name', 'name'], ['address', 'ranges']]],
+  dhcp_srv: ['DHCP servers', '/ip dhcp-server', [['name', 'name'], ['service', 'interface'], ['address', 'address-pool'], ['disabled', 'disabled']]],
+};
+const ACTIONS = { ppp_disable: 'ppp_secret', ppp_enable: 'ppp_secret', ppp_kick: 'ppp_active', ppp_profile: 'ppp_secret', hs_disable: 'hs_user', hs_enable: 'hs_user', hs_kick: 'hs_active', hs_add: 'hs_user', prof_set: 'ppp_profile', ppp_add: 'ppp_secret', ppp_del: 'ppp_secret', hs_del: 'hs_user' };
+const PWACT = ['hs_add', 'ppp_add'], DESTRUCTIVE = ['ppp_del', 'hs_del'];
+const ACTION_LABEL = { ppp_disable: 'Disable PPPoE user', ppp_enable: 'Enable PPPoE user', ppp_kick: 'Disconnect PPPoE session', ppp_profile: 'Change PPPoE profile', hs_disable: 'Disable hotspot user', hs_enable: 'Enable hotspot user', hs_kick: 'Disconnect hotspot session', hs_add: 'Create or update hotspot user', prof_set: 'Create or update speed profile', ppp_add: 'Create PPPoE user', ppp_del: 'Delete PPPoE user', hs_del: 'Delete hotspot user' };
 const clean = (v, m) => String(v ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, m);
 const publicBase = (req) => (process.env.PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || 'https://' + req.get('host')).replace(/\/+$/, '').replace(/^http:\/\//, 'https://');
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
@@ -59,6 +69,7 @@ $say m="[FAIL 4/4] could not register with MikroCloud."
 :if ($up=1) do={$say m="- site reachable but the key was refused: wrong key, client suspended or plan limit. Get a new key from the client page."}
 } else={
 :if ($mcN=1) do={$say m="[OK 4/4] LINKED OK: registered. It shows Online on the panel within a minute."}
+:do {:global mcA; :set mcA "inv"; /system script run mikrocloud-x} on-error={}
 :local K {
   ${K}
 }
@@ -102,6 +113,9 @@ $say m="[FAIL 4/4] could not register with MikroCloud."
 :if ($act="prof_set") do={:local f [/ppp profile find name=$nm]; :if ([:len $f]=0) do={/ppp profile add name=$nm rate-limit=$arg comment="mikrocloud"} else={/ppp profile set $f rate-limit=$arg}}
 :if ($act="hs_kick") do={/ip hotspot active remove [find user=$nm]}
 } on-error={:set ok 0}
+:if ($ok=1) do={:global mcA; :global mcM; :global mcR; :global mcV; :set mcA $act; :set mcM $nm; :set mcR $arg; :set mcV 0
+:do {/system script run mikrocloud-x} on-error={}
+:if ($mcV>0) do={:set ok $mcV} else={:if ($act="ppp_add" || $act="ppp_del" || $act="hs_del") do={:set ok 0}}}
 :set acks ($acks."a=".$cid."|".$ok."\\n")
 }
 :set j [$S u=($H."/api/router/ack") d=($pre.$acks)]
@@ -133,6 +147,78 @@ $say m="[FAIL 4/4] could not register with MikroCloud."
 } else={:put "Nothing was installed. Fix the item above, then paste the line again."}
 `;
 }
+
+// ---------- Optional second script (served as /r/<key>.x.rsc): router inventory + read-back verification + create/delete user actions.
+// The main agent works without it (commands then end as "executed, not verified"). Adds no firewall, NAT, hotspot or RADIUS change. ----------
+function extraScript(base, tok) {
+  const host = base.replace(/^https?:\/\//, '');
+  const K = Object.entries(XKINDS).filter(([k]) => k !== 'sys_info').map(([k, v]) => `"${k}"="${v[1]} print as-value:${v[2].map((c) => c[1]).join(',')}"`).join(';\n  ');
+  const src = `{
+:global mcA; :global mcM; :global mcR; :global mcV
+:if ($mcA="inv") do={
+:local H "${base}"
+:local T "${tok}"
+:local mac ""
+:do {:set mac [/interface ethernet get [:pick [/interface ethernet find] 0] mac-address]} on-error={}
+:local pre ("token=".$T."\\nmac=".$mac."\\nname=".[/system identity get name]."\\n")
+:local S do={:local r "!"; :do {:local x [/tool fetch url=$u http-method=post http-header-field="Content-Type: text/plain" http-data=$d output=user as-value]; :set r ($x->"data")} on-error={}; :return $r}
+:local j
+:do {:set j [$S u=($H."/api/router/sync") d=($pre."kind=sys_info\\nbatch=1\\nfinal=1\\nr=".[/system resource get architecture-name]."|".[/system resource get version]."|".[/system resource get board-name]."|".[/system resource get cpu]."\\n")]} on-error={}
+:local cd [/system clock get date]
+:local ct [/system clock get time]
+:local K {
+  ${K}
+}
+:foreach k,v in=$K do={
+:local i [:find $v ":"]
+:local cmd [:parse [:pick $v 0 $i]]
+:local pr [:toarray [:pick $v ($i+1) [:len $v]]]
+:local rows ""; :local n 0; :local b ([:pick $cd 4 6].[:pick $cd 7 11].[:pick $ct 0 2].[:pick $ct 3 5].[:pick $ct 6 8])
+:do {:foreach e in=[$cmd] do={
+:local ln ""; :local sp ""
+:foreach p in=$pr do={:set ln ($ln.$sp.($e->$p)); :set sp "|"}
+:set rows ($rows."r=".$ln."\\n"); :set n ($n+1)
+:if ($n>=15) do={:set j [$S u=($H."/api/router/sync") d=($pre."kind=".$k."\\nbatch=".$b."\\nfinal=0\\n".$rows)]; :set rows ""; :set n 0}
+}} on-error={}
+:set j [$S u=($H."/api/router/sync") d=($pre."kind=".$k."\\nbatch=".$b."\\nfinal=1\\n".$rows)]
+}
+} else={
+:local act $mcA; :local nm $mcM; :local arg $mcR
+:do {
+:if ($act="ppp_add") do={:local q [:find $arg "|"]; :local pf [:pick $arg 0 $q]; :local pw [:pick $arg ($q+1) [:len $arg]]; :if ($pf="") do={:set pf "default"}
+:if ([:len [/ppp secret find name=$nm]]=0) do={/ppp secret add name=$nm password=$pw profile=$pf service=pppoe comment="mikrocloud"; :set mcV 1; :if ([/ppp secret get [find name=$nm] profile]=$pf && [/ppp secret get [find name=$nm] password]=$pw) do={:set mcV 2}}}
+:if ($act="ppp_del") do={/ppp active remove [find name=$nm]; /ppp secret remove [find name=$nm]; :set mcV 1; :if ([:len [/ppp secret find name=$nm]]=0) do={:set mcV 2}}
+:if ($act="hs_del") do={/ip hotspot active remove [find user=$nm]; /ip hotspot user remove [find name=$nm]; :set mcV 1; :if ([:len [/ip hotspot user find name=$nm]]=0) do={:set mcV 2}}
+:if ($act="ppp_disable") do={:if ([/ppp secret get [find name=$nm] disabled]=true && [:len [/ppp active find name=$nm]]=0) do={:set mcV 2}}
+:if ($act="ppp_enable") do={:if ([/ppp secret get [find name=$nm] disabled]=false) do={:set mcV 2}}
+:if ($act="ppp_kick") do={:if ([:len [/ppp active find name=$nm]]=0) do={:set mcV 2}}
+:if ($act="ppp_profile") do={:if ([/ppp secret get [find name=$nm] profile]=$arg) do={:set mcV 2}}
+:if ($act="hs_disable") do={:if ([/ip hotspot user get [find name=$nm] disabled]=true && [:len [/ip hotspot active find user=$nm]]=0) do={:set mcV 2}}
+:if ($act="hs_enable") do={:if ([/ip hotspot user get [find name=$nm] disabled]=false) do={:set mcV 2}}
+:if ($act="hs_kick") do={:if ([:len [/ip hotspot active find user=$nm]]=0) do={:set mcV 2}}
+:if ($act="prof_set") do={:if ([/ppp profile get [find name=$nm] rate-limit]=$arg) do={:set mcV 2}}
+:if ($act="hs_add") do={:local q [:find $arg "|"]; :local pf [:pick $arg 0 $q]; :local pw [:pick $arg ($q+1) [:len $arg]]; :if ($pf="") do={:set pf "default"}
+:if ([/ip hotspot user get [find name=$nm] profile]=$pf && [/ip hotspot user get [find name=$nm] password]=$pw) do={:set mcV 2}}
+} on-error={}
+}
+}`;
+  return `:put "[RUN 1/3] Preparation..."
+:local okp 1
+:if ([:len [/system script find name=mikrocloud]]=0) do={:set okp 0; :put "[FAIL 1/3] The MikroCloud agent is not installed. Paste the normal install line first."}
+:if ($okp=1) do={:do {/tool fetch url="${base}/api/router/ping" output=none; :put "[OK 1/3] MikroCloud is reachable"} on-error={:set okp 0; :put "[FAIL 1/3] cannot reach ${host}. Nothing was changed."}}
+:if ($okp=1) do={
+:put "[RUN 2/3] Installing the MikroCloud verification script..."
+/system script remove [find name=mikrocloud-x]
+/system script add name=mikrocloud-x policy=read,write,test,policy source=${src}
+:put "[OK 2/3] Installed (script named mikrocloud-x). It only reads lists and checks results. It changes no firewall, NAT, hotspot, RADIUS or user setting by itself."
+:put "[RUN 3/3] Reporting router details..."
+:global mcA "inv"
+/system script run mikrocloud-x
+:put "[OK 3/3] Done. Open Router Capabilities in MikroCloud."
+} else={:put "Nothing was installed. Fix the item above, then paste the line again."}
+`;
+}
+const extraLine = (base, tok) => `/tool fetch url="${base}/r/${tok}.x.rsc" dst-path=mcx.rsc; :delay 2s; /import mcx.rsc; /file remove mcx.rsc`;
 
 // ---------- Stage C (opt-in): internet guard. Creates ONLY mikrocloud-named entries. Served as /r/<key>.fw.rsc ----------
 function guardScript(base, tok) {
@@ -236,15 +322,15 @@ function init(h, P, shared) {
   app.get('/r/:f', (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (tooMany('ip:' + req.ip, 60)) return res.status(429).type('text').send('slow down');
-    const m = /^(mc_[0-9a-f]{48})\.(fw\.)?rsc$/.exec(String(req.params.f || ''));
+    const m = /^(mc_[0-9a-f]{48})\.(fw\.|x\.)?rsc$/.exec(String(req.params.f || ''));
     const co = m ? q1('SELECT * FROM companies WHERE enroll_hash=?', sha(m[1])) : null;
     if (!co || ['suspended', 'expired', 'cancelled'].includes(co.status) || !P.hasModule(co, 'network')) { tooMany('bad:' + req.ip, 20); return res.status(404).type('text').send('not found'); }
-    res.type('text').send(m[2] ? guardScript(publicBase(req), m[1]) : fullScript(publicBase(req), m[1]));
+    res.type('text').send(m[2] === 'fw.' ? guardScript(publicBase(req), m[1]) : m[2] === 'x.' ? extraScript(publicBase(req), m[1]) : fullScript(publicBase(req), m[1]));
   });
   // ---- router pushes a list (chunked). final=1 on the last chunk removes rows not seen in this batch.
   app.post('/api/router/sync', (req, res) => {
     const a = auth(req, res); if (!a) return;
-    const kind = String(a.kv.kind || ''), spec = KINDS[kind];
+    const kind = String(a.kv.kind || ''), spec = KINDS[kind] || XKINDS[kind];
     if (!spec) return res.status(400).type('text').send('bad kind');
     const batch = clean(a.kv.batch, 12).replace(/\D/g, '') || '0', cols = spec[2].map((c) => c[0]);
     const cid = a.co.id, did = a.d.id;
@@ -275,9 +361,9 @@ function init(h, P, shared) {
     const out = [];
     for (const c of rows) {
       let wire = c.arg;
-      if (c.action === 'hs_add') { try { const i = String(c.arg || '').indexOf('|'), pw = i > 0 || i === 0 ? dec(String(c.arg).slice(i + 1)) : ''; wire = HSARG(String(c.arg).slice(0, i), pw) ? String(c.arg).slice(0, i) + '|' + pw : null; } catch { wire = null; } }
-      if (c.action === 'hs_add' && !HSARG(String(c.arg || '').split('|')[0], wire ? String(wire).slice(String(wire).indexOf('|') + 1) : '')) run('UPDATE router_cmds SET arg=? WHERE id=?', String(c.arg || '').split('|')[0], c.id);
-      if (!ACTIONS[c.action] || !NAME.test(c.target) || wire === null || (c.action !== 'hs_add' && c.arg && !(c.action === 'prof_set' ? RATE : NAME).test(c.arg))) { run("UPDATE router_cmds SET status='failed', result='rejected', done_at=datetime('now') WHERE id=?", c.id); continue; }
+      if (PWACT.includes(c.action)) { try { const i = String(c.arg || '').indexOf('|'), pw = i > 0 || i === 0 ? dec(String(c.arg).slice(i + 1)) : ''; wire = HSARG(String(c.arg).slice(0, i), pw) ? String(c.arg).slice(0, i) + '|' + pw : null; } catch { wire = null; } }
+      if (PWACT.includes(c.action) && !HSARG(String(c.arg || '').split('|')[0], wire ? String(wire).slice(String(wire).indexOf('|') + 1) : '')) run('UPDATE router_cmds SET arg=? WHERE id=?', String(c.arg || '').split('|')[0], c.id);
+      if (!ACTIONS[c.action] || !NAME.test(c.target) || wire === null || (!PWACT.includes(c.action) && c.arg && !(c.action === 'prof_set' ? RATE : NAME).test(c.arg))) { run("UPDATE router_cmds SET status='failed', result='rejected', done_at=datetime('now') WHERE id=?", c.id); continue; }
       run("UPDATE router_cmds SET status='sent', sent_at=datetime('now') WHERE id=?", c.id);
       out.push(`${c.id}|${c.action}|${c.target}|${wire || ''}`);
     }
@@ -309,9 +395,9 @@ function init(h, P, shared) {
     const a = auth(req, res); if (!a) return;
     for (const l of a.rs.slice(0, 20)) {
       const [id, ok] = l.split('|'); if (!/^\d{1,9}$/.test(id || '')) continue;
-      const hc = q1("SELECT arg FROM router_cmds WHERE id=? AND action='hs_add' AND company_id=?", Number(id), a.co.id);
+      const hc = q1("SELECT arg FROM router_cmds WHERE id=? AND action IN ('hs_add','ppp_add') AND company_id=?", Number(id), a.co.id);
       if (hc) run('UPDATE router_cmds SET arg=? WHERE id=?', String(hc.arg).split('|')[0], Number(id)); // the password is wiped as soon as the router answered
-      run("UPDATE router_cmds SET status=?, result=?, done_at=datetime('now') WHERE id=? AND company_id=? AND device_id=? AND status='sent'", ok === '1' ? 'done' : 'failed', ok === '1' ? 'ok' : 'router error', Number(id), a.co.id, a.d.id);
+      run("UPDATE router_cmds SET status=?, result=?, done_at=datetime('now') WHERE id=? AND company_id=? AND device_id=? AND status='sent'", ok === '1' || ok === '2' ? 'done' : 'failed', ok === '2' ? 'verified on router' : ok === '1' ? 'executed, not verified' : 'router error', Number(id), a.co.id, a.d.id);
     }
     res.type('text').send('ok');
   });
@@ -371,9 +457,10 @@ function init(h, P, shared) {
     const tabs = TABS.map(([k, l]) => `<a class="btn ${k === kind ? '' : 'sec'}" style="${k === kind ? 'color:#fff' : ''}" href="/app/network/router-users?kind=${k}${did ? '&device=' + did : ''}">${t(l)}</a>`).join(' ');
     const rsel = `<form method="get" style="display:inline"><input type="hidden" name="kind" value="${kind}"><select name="device" onchange="this.form.submit()"><option value="">${t('All routers')}</option>${rs.map((r) => `<option value="${r.id}" ${r.id === did ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></form>`;
     const canAct = ['ppp_secret', 'hs_user'].includes(kind);
-    const body = `<div class="card">${tabs} ${rsel} <a class="btn" style="color:#fff" href="/app/network/hotspot-new">${t('Add hotspot user')}</a><p class="mut">${t('Read from the router every 5 minutes. Passwords are never read or stored. Actions are queued and the router runs them within a minute.')}</p></div>
+    const del = (r, action) => `<form method="post" action="/app/network/command" style="display:inline" onsubmit="return confirm('${esc(t('Delete this user from the router? This cannot be undone.'))}')">${csrfField(ctx(req))}<input type="hidden" name="item" value="${r.id}"><input type="hidden" name="action" value="${action}"><input type="hidden" name="confirm" value="1"><button class="btn sec" style="padding:2px 8px;color:#b91c1c">${t('Delete')}</button></form> `;
+    const body = `<div class="card">${tabs} ${rsel} <a class="btn" style="color:#fff" href="/app/network/hotspot-new">${t('Add hotspot user')}</a> <a class="btn" style="color:#fff" href="/app/network/pppoe-new">${t('Add PPPoE user')}</a> <a class="btn sec" href="/app/network/capabilities">${t('Router Capabilities')}</a><p class="mut">${t('Read from the router every 5 minutes. Passwords are never read or stored. Actions are queued and the router runs them within a minute.')}</p></div>
 <div class="card tbl"><table><tr><th>${t('Router')}</th><th>${t('Name')}</th><th>${t('Profile')}</th><th>${t('Address')}</th><th>${t('MAC address')}</th><th>${t('Status')}</th><th>${t('Subscriber')}</th><th>${t('Comment')}</th>${canAct ? `<th>${t('Actions')}</th>` : ''}</tr>
-${rows.map((r) => { const on = act[kind] && act[kind].has(`${r.device_id}:${r.name}`), s = subs[(r.name || '').toLowerCase()]; return `<tr><td>${esc(r.router)}</td><td>${esc(r.name)}</td><td>${esc(r.profile)}</td><td>${esc(r.address)}</td><td>${esc(r.mac)}</td><td>${r.disabled ? t('Disabled') : kind === 'dhcp' ? esc(r.service) : on ? '<b style="color:#16a34a">' + t('Online') + '</b>' : t('Offline')}</td><td>${s ? `<a href="/app/customers/${s.id}">${esc(s.full_name)}</a>` : '-'}</td><td>${esc(r.comment)}</td>${canAct ? `<td>${kind === 'ppp_secret' ? (r.disabled ? btn(r, 'ppp_enable', 'Enable') : btn(r, 'ppp_disable', 'Disable')) + (on ? btn(r, 'ppp_kick', 'Disconnect') : '') : (r.disabled ? btn(r, 'hs_enable', 'Enable') : btn(r, 'hs_disable', 'Disable'))}</td>` : ''}</tr>`; }).join('') || `<tr><td colspan="9" class="mut">${t('No data yet. Paste the connection script from Device Discovery into your MikroTik.')}</td></tr>`}</table></div>`;
+${rows.map((r) => { const on = act[kind] && act[kind].has(`${r.device_id}:${r.name}`), s = subs[(r.name || '').toLowerCase()]; return `<tr><td>${esc(r.router)}</td><td>${esc(r.name)}</td><td>${esc(r.profile)}</td><td>${esc(r.address)}</td><td>${esc(r.mac)}</td><td>${r.disabled ? t('Disabled') : kind === 'dhcp' ? esc(r.service) : on ? '<b style="color:#16a34a">' + t('Online') + '</b>' : t('Offline')}</td><td>${s ? `<a href="/app/customers/${s.id}">${esc(s.full_name)}</a>` : '-'}</td><td>${esc(r.comment)}</td>${canAct ? `<td>${kind === 'ppp_secret' ? (r.disabled ? btn(r, 'ppp_enable', 'Enable') : btn(r, 'ppp_disable', 'Disable')) + (on ? btn(r, 'ppp_kick', 'Disconnect') : '') : (r.disabled ? btn(r, 'hs_enable', 'Enable') : btn(r, 'hs_disable', 'Disable')) + (on ? btn(r, 'hs_kick', 'Disconnect') : '')}${del(r, kind === 'ppp_secret' ? 'ppp_del' : 'hs_del')}</td>` : ''}</tr>`; }).join('') || `<tr><td colspan="9" class="mut">${t('No data yet. Paste the connection script from Device Discovery into your MikroTik.')}</td></tr>`}</table></div>`;
     res.set('Cache-Control', 'no-store'); res.send(wrap(req, 'Router Users', body));
   });
   app.get('/app/network/sessions', needAdmin, gate, (req, res) => {
@@ -386,6 +473,8 @@ ${rows.map((r) => { const on = act[kind] && act[kind].has(`${r.device_id}:${r.na
   app.post('/app/network/command', needAdmin, gate, (req, res) => {
     const t = req.i.t, cid = req.user.company_id, b = req.body || {}, action = String(b.action || '');
     const it = /^\d{1,9}$/.test(String(b.item || '')) ? q1('SELECT * FROM router_items WHERE id=? AND company_id=?', Number(b.item), cid) : null;
+    if (PWACT.includes(action) || action === 'prof_set') return go(res, '/app/network/commands', 'err', t('Invalid'));
+    if (DESTRUCTIVE.includes(action) && String(b.confirm || '') !== '1') return go(res, '/app/network/router-users', 'err', t('Confirm the delete first'));
     if (!it || !ACTIONS[action] || ACTIONS[action] !== it.kind && !(action === 'ppp_kick' && it.kind === 'ppp_secret') && !(action === 'hs_kick' && it.kind === 'hs_user')) return go(res, '/app/network/commands', 'err', t('Invalid'));
     const arg = clean(b.arg, 64);
     if (!NAME.test(it.name) || (arg && !NAME.test(arg))) return go(res, '/app/network/commands', 'err', t('Invalid'));
@@ -393,6 +482,46 @@ ${rows.map((r) => { const on = act[kind] && act[kind].has(`${r.device_id}:${r.na
     run('INSERT INTO router_cmds(company_id,device_id,action,target,arg,created_by) VALUES(?,?,?,?,?,?)', cid, it.device_id, action, it.name, arg, req.user.username);
     audit(req, 'router_command', `${action} ${it.name}`);
     go(res, '/app/network/commands', 'ok', t('Command queued'));
+  });
+
+  app.get('/app/network/pppoe-new', needAdmin, gate, (req, res) => {
+    const t = req.i.t, c = ctx(req), cid = req.user.company_id, rs = syncRouters(cid);
+    const profs = [...new Set(q("SELECT name FROM router_items WHERE company_id=? AND kind='ppp_profile' ORDER BY name", cid).map((r) => r.name))];
+    res.set('Cache-Control', 'no-store');
+    res.send(wrap(req, 'Add PPPoE user', `<div class="card"><h3>${t('Add PPPoE user')}</h3><p class="mut">${t('Creates a new PPPoE user on the selected router. If the name already exists on the router, nothing is changed and the command fails. The result is read back from the router before it shows as verified.')}</p>${rs.length ? `<form method="post" action="/app/network/pppoe-add" autocomplete="off">${csrfField(c)}<div class="row"><div class="f"><label>${t('Username')}</label><input name="username" required maxlength="64" pattern="[A-Za-z0-9._@-]{1,64}"></div><div class="f"><label>${t('Password')}</label><input name="password" required minlength="4" maxlength="40" autocomplete="new-password"></div><div class="f"><label>${t('Profile')}</label><input name="profile" list="pfl" maxlength="64" placeholder="default"><datalist id="pfl">${profs.map((p) => `<option value="${esc(p)}">`).join('')}</datalist></div><div class="f"><label>${t('Router')}</label><select name="device">${rs.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join('')}</select></div></div><p><button class="btn">${t('Create on router')}</button></p></form>` : `<p class="mut">${t('No router is linked yet.')}</p>`}</div>`));
+  });
+  app.post('/app/network/pppoe-add', needAdmin, gate, (req, res) => {
+    const t = req.i.t, cid = req.user.company_id, b = req.body || {}, d = syncRouters(cid).find((r) => String(r.id) === String(b.device));
+    const user = clean(b.username, 64), pw = String(b.password || ''), pf = clean(b.profile, 64);
+    if (!d || !NAME.test(user) || !HSARG(pf, pw)) return go(res, '/app/network/pppoe-new', 'err', t('Invalid username, password or plan. Allowed in the password: letters, digits and . _ @ # ! % + = ~ * -'));
+    if (q1("SELECT COUNT(*) AS n FROM router_cmds WHERE company_id=? AND status IN ('queued','sent')", cid).n >= 50) return go(res, '/app/network/commands', 'err', t('Too many pending commands'));
+    run('INSERT INTO router_cmds(company_id,device_id,action,target,arg,created_by) VALUES(?,?,?,?,?,?)', cid, d.id, 'ppp_add', user, pf + '|' + enc(pw), req.user.username);
+    audit(req, 'router_command', `ppp_add ${user}`);
+    go(res, '/app/network/commands', 'ok', t('Command queued'));
+  });
+  // ---- what each router reported about itself (read-only; nothing here changes a router)
+  app.get('/app/network/capabilities', needAdmin, gate, (req, res) => {
+    const t = req.i.t, cid = req.user.company_id, rs = syncRouters(cid);
+    const items = (did, kind) => q("SELECT * FROM router_items WHERE company_id=? AND device_id=? AND kind=? ORDER BY name LIMIT 200", cid, did, kind);
+    const cnt = (did, kind) => q1("SELECT COUNT(*) AS n FROM router_items WHERE company_id=? AND device_id=? AND kind=?", cid, did, kind).n;
+    const list = (rows, f) => rows.length ? rows.map(f).join('<br>') : '<span class="mut">-</span>';
+    const cards = rs.map((r) => {
+      const si = items(r.id, 'sys_info')[0], pk = items(r.id, 'sys_pkg'), um = pk.find((p) => /^user-manager$/i.test(p.name));
+      const hs = items(r.id, 'hs_server'), pp = items(r.id, 'ppp_server'), pools = items(r.id, 'ip_pool'), dh = items(r.id, 'dhcp_srv');
+      const umTxt = !pk.length ? t('Not reported yet. Paste the connect line again to update the agent on the router.') : um && !um.disabled ? `${t('User Manager package is installed')} (${esc(um.profile)}). ${t('Its users are listed in the User Manager tab, separate from users stored directly in RouterOS.')}` : t('User Manager package is NOT installed on this router. Use direct hotspot or PPPoE management, or an external RADIUS server.');
+      const hw = si ? `${esc(si.profile)} / ${esc(si.name)} / ${esc(si.service)}` : t('Not reported yet. Paste the connect line again to update the agent on the router.');
+      return `<div class="card"><h3>${esc(r.name)}</h3><p class="mut">${t('Last contact')}: ${esc(r.last_ok || '-')}</p>
+<table><tr><th>${t('RouterOS / architecture / board')}</th><td>${hw}</td></tr>
+<tr><th>${t('User Manager')}</th><td>${umTxt}</td></tr>
+<tr><th>${t('Installed packages')}</th><td>${list(pk, (p) => `${esc(p.name)} ${esc(p.profile)}${p.disabled ? ' (' + t('Disabled') + ')' : ''}`)}</td></tr>
+<tr><th>${t('Hotspot servers')}</th><td>${list(hs, (x) => `${esc(x.name)} (${esc(x.service)}, ${esc(x.profile)}${x.disabled ? ', ' + t('Disabled') : ''})`)}</td></tr>
+<tr><th>${t('PPPoE servers')}</th><td>${list(pp, (x) => `${esc(x.name)} (${esc(x.service)}, ${esc(x.profile)}${x.disabled ? ', ' + t('Disabled') : ''})`)}</td></tr>
+<tr><th>${t('DHCP servers')}</th><td>${list(dh, (x) => `${esc(x.name)} (${esc(x.service)}, ${esc(x.address)})`)}</td></tr>
+<tr><th>${t('IP pools')}</th><td>${list(pools, (x) => `${esc(x.name)}: ${esc(x.address)}`)}</td></tr>
+<tr><th>${t('Users stored directly in RouterOS')}</th><td>${t('Hotspot')}: ${cnt(r.id, 'hs_user')} / PPPoE: ${cnt(r.id, 'ppp_secret')} / User Manager: ${cnt(r.id, 'um_user')}</td></tr></table></div>`;
+    }).join('');
+    res.set('Cache-Control', 'no-store');
+    res.send(wrap(req, 'Router Capabilities', `<div class="card"><h3>${t('Router Capabilities')}</h3><p class="mut">${t('Read-only. This is what the router itself reported. Nothing on this page changes the router.')}</p></div>${cards || `<div class="card"><p class="mut">${t('No router is linked yet.')}</p></div>`}`));
   });
   app.get('/app/network/hotspot-new', needAdmin, gate, (req, res) => {
     const t = req.i.t, c = ctx(req), cid = req.user.company_id, rs = routers(cid).filter((r) => q1("SELECT 1 AS x FROM devices WHERE id=? AND protocol='heartbeat'", r.id));
@@ -445,4 +574,4 @@ ${p.items.length ? `<form method="post" action="/app/network/sync/apply">${csrfF
     res.send(wrap(req, 'Router Commands', `<div class="card"><h3>${t('Router Commands')}</h3><p class="mut">${t('Only these actions can ever run on a router, and only on names the router itself reported. The router pulls them every minute.')}</p></div><div class="card tbl"><table><tr><th>#</th><th>${t('Time')}</th><th>${t('Router')}</th><th>${t('Action')}</th><th>${t('Name')}</th><th>${t('Status')}</th><th>${t('By')}</th></tr>${rows.map((r) => `<tr><td>${r.id}</td><td>${esc(r.created_at)}</td><td>${esc(r.router)}</td><td>${t(ACTION_LABEL[r.action] || r.action)}${r.arg ? ' → ' + esc(String(r.arg).split('|')[0]) + (r.action === 'hs_add' ? ' / ********' : '') : ''}</td><td>${esc(r.target)}</td><td>${esc(r.status)} ${esc(r.result)}</td><td>${esc(r.created_by)}</td></tr>`).join('') || `<tr><td colspan="7" class="mut">-</td></tr>`}</table></div>`));
   });
 }
-module.exports = { init, RATE, fullScript, guardScript, guardLine, installLine, rtStatus, publicBase, KINDS, ACTIONS, NAME };
+module.exports = { init, RATE, fullScript, extraScript, extraLine, XKINDS, guardScript, guardLine, installLine, rtStatus, publicBase, KINDS, ACTIONS, NAME };
