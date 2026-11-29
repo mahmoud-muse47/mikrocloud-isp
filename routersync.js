@@ -3,6 +3,7 @@
 const crypto = require('node:crypto');
 const { esc, page, csrfField } = require('./views');
 const makeKeys = require('./routerkeys');
+const makeLog = require('./routerlog');
 const { KINDS, XKINDS, fullScript, extraScript, extraLine, guardScript, guardLine, installLine, altScript, altLine } = require('./installer');
 
 const NAME = /^[A-Za-z0-9._@-]{1,64}$/;
@@ -27,6 +28,7 @@ function init(h, P, shared) {
   const { app, q, q1, run, audit, ctx, go, needAdmin, nav, deny } = h;
   const enc = h.S.enc, dec = h.S.dec;
   const RK = makeKeys(q, q1, run, enc, dec);
+  const RL = makeLog(q, q1, run);
   // voucher chunk: arg is "profile|quotaMb|enc(user:pass/user:pass...)"; users and passwords use only letters, digits . _ @ -
   const batchWire = (arg) => {
     try {
@@ -53,13 +55,22 @@ function init(h, P, shared) {
     if (['suspended', 'expired', 'cancelled'].includes(co.status) || !P.hasModule(co, 'network')) { res.status(403).type('text').send('not allowed'); return null; }
     if (tooMany('co:' + co.id, 90)) { res.status(429).type('text').send('slow down'); return null; }
     const mac = clean(kv.mac, 17).toUpperCase(), name = clean(kv.name, 80);
-    if (own.rk && own.rk.mac && mac && mac !== own.rk.mac) { res.status(403).type('text').send('this key belongs to another router'); return null; }
+    if (own.rk && own.rk.mac && mac && mac !== own.rk.mac) { RL.add(co.id, null, 'warn', 'key_other_router', 'A router with a different MAC tried to use a key that is already linked to another router. It was refused.'); res.status(403).type('text').send('this key belongs to another router'); return null; }
     let d = MACRE.test(mac) ? q1('SELECT * FROM devices WHERE company_id=? AND mac=?', co.id, mac) : null;
     if (!d && name) d = q1("SELECT * FROM devices WHERE company_id=? AND name=? AND manufacturer='MikroTik' ORDER BY id LIMIT 1", co.id, name);
     if (!d) { res.status(404).type('text').send('router not enrolled yet'); return null; }
     return { co, d, kv, rs };
   }
   app.get('/api/router/ping', (req, res) => { res.set('Cache-Control', 'no-store'); res.type('text').send('ok'); });
+  // the install line reports a failed step by fixed code; the key is in the path, the text is fixed on the server
+  app.get('/api/router/report/:k/:code', (req, res) => {
+    res.set('Cache-Control', 'no-store');
+    if (tooMany('ip:' + req.ip, 60)) return res.status(429).type('text').send('slow down');
+    const k = String(req.params.k || ''), code = String(req.params.code || ''), own = /^mc_[0-9a-f]{48}$/.test(k) ? RK.owner(k) : null;
+    if (!own || !own.co || !Object.prototype.hasOwnProperty.call(RL.CODES, code)) { tooMany('bad:' + req.ip, 20); return res.status(404).type('text').send('not found'); }
+    const [lv, msg] = RL.CODES[code]; RL.add(own.co.id, null, lv, 'install_' + code, msg);
+    res.type('text').send('ok');
+  });
   // installer: the router downloads this file with its private key in the path; nothing is created or changed here
   app.get('/r/:f', (req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -68,7 +79,7 @@ function init(h, P, shared) {
     if (!m) { tooMany('bad:' + req.ip, 20); return res.status(404).type('text').send('not found'); }
     const own = RK.owner(m[1]), co = own && own.co;
     if (!co || ['suspended', 'expired', 'cancelled'].includes(co.status) || !P.hasModule(co, 'network')) { tooMany('bad:' + req.ip, 20); return res.status(200).type('text').send(':put "MikroCloud: this install key is not valid (wrong key, client suspended, or the plan has no router module). Nothing was changed. Copy a new line from the Connect page."\n'); }
-    if (!m[2]) { const v = String(req.query.v || '').replace(/[^0-9a-zA-Z.\-]/g, '').slice(0, 20), sr = String(req.query.s || '').replace(/[^0-9A-Za-z]/g, '').slice(0, 24); try { run("INSERT INTO audit_log(company_id,user_id,action,detail,ip) VALUES(?,?,?,?,?)", co.id, null, 'router_install_fetched', `RouterOS ${v || '?'} serial ${sr || '?'}`, req.ip); } catch (e) {} }
+    if (!m[2]) { const v = String(req.query.v || '').replace(/[^0-9a-zA-Z.\-]/g, '').slice(0, 20), sr = String(req.query.s || '').replace(/[^0-9A-Za-z]/g, '').slice(0, 24); try { run("INSERT INTO audit_log(company_id,user_id,action,detail,ip) VALUES(?,?,?,?,?)", co.id, null, 'router_install_fetched', `RouterOS ${v || '?'} serial ${sr || '?'}`, req.ip); RL.add(co.id, null, 'info', 'install_downloaded', `The router downloaded the install file (RouterOS ${v || '?'}, serial ${sr || '?'}). Waiting for it to register.`); } catch (e) {} }
     res.type('text').send(m[2] === 'fw.' ? guardScript(publicBase(req), m[1]) : m[2] === 'alt.' ? altScript(publicBase(req), m[1]) : m[2] === 'x.' ? extraScript(publicBase(req), m[1]) : fullScript(publicBase(req), m[1]));
   });
   // ---- router pushes a list (chunked). final=1 on the last chunk removes rows not seen in this batch.
@@ -144,6 +155,8 @@ function init(h, P, shared) {
       const hc = q1("SELECT arg FROM router_cmds WHERE id=? AND action IN ('hs_add','ppp_add','hs_batch') AND company_id=?", Number(id), a.co.id);
       if (hc) run('UPDATE router_cmds SET arg=? WHERE id=?', String(hc.arg).split('|').slice(0, hc.arg.split('|').length >= 3 ? 2 : 1).join('|'), Number(id)); // the password is wiped as soon as the router answered
       run("UPDATE router_cmds SET status=?, result=?, done_at=datetime('now') WHERE id=? AND company_id=? AND device_id=? AND status='sent'", ok === '1' || ok === '2' ? 'done' : 'failed', ok === '2' ? 'verified on router' : ok === '1' ? 'executed, not verified' : ok === '3' ? 'partial: some users were not created (already on the router, or an error)' : 'router error', Number(id), a.co.id, a.d.id);
+      const cr = q1('SELECT action, target, status, result FROM router_cmds WHERE id=? AND company_id=?', Number(id), a.co.id);
+      if (cr && (cr.status === 'done' || cr.status === 'failed')) RL.add(a.co.id, a.d.id, cr.status === 'failed' ? 'error' : 'info', 'command', `${cr.action} ${cr.target}: ${cr.status === 'failed' ? 'FAILED on the router' : 'done'} (${cr.result})`);
     }
     res.type('text').send('ok');
   });

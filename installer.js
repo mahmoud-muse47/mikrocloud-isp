@@ -290,7 +290,7 @@ function guardScript(base, tok) {
 `;
 }
 const guardLine = (base, tok) => `/tool fetch url="${base}/r/${tok}.fw.rsc" dst-path=mcfw.rsc; :delay 2s; :do {/import mcfw.rsc} on-error={:put "MikroCloud: setup file could not run"}; :do {/file remove mcfw.rsc} on-error={}`;
-const installLine = (base, tok) => `:local v [/system resource get version]; :set v [:pick $v 0 [:find ($v." ") " "]]; :local s ""; :do {:set s [/system routerboard get serial-number]} on-error={}; /tool fetch url=("${base}/r/${tok}.rsc\\?v=".$v."&s=".$s) dst-path=mc.rsc; :delay 2s; :do {/import mc.rsc} on-error={:put "MikroCloud: setup file could not run"}; :do {/file remove mc.rsc} on-error={}`;
+const installLine = (base, tok) => `:local v [/system resource get version]; :set v [:pick $v 0 [:find ($v." ") " "]]; :local s ""; :do {:set s [/system routerboard get serial-number]} on-error={}; :do {/tool fetch url=("${base}/r/${tok}.rsc\\?v=".$v."&s=".$s) dst-path=mc.rsc} on-error={:put "MikroCloud: could not download the setup file"; :do {/tool fetch url="${base}/api/router/report/${tok}/fetch" output=none} on-error={}}; :delay 2s; :do {/import mc.rsc} on-error={:put "MikroCloud: setup file could not run"; :do {/tool fetch url="${base}/api/router/report/${tok}/import" output=none} on-error={}}; :do {/file remove mc.rsc} on-error={}`;
 
 // Script 2 (alternative, minimal agent): the user's own short polling script. Differences from the main agent: no enrollment, no checks, no backup,
 // no command execution (the server answers it with a heartbeat only, see alt=1 in /api/router/cmds).

@@ -4,6 +4,7 @@ const { ROUTER_CATS, AP_CATS } = require('./plans');
 const RS = require('./routersync');
 const INST = require('./installer');
 const makeKeys = require('./routerkeys');
+const makeLog = require('./routerlog');
 
 const CATS = [
   ['main_router', 'Main MikroTik Router'], ['secondary_router', 'Secondary MikroTik Router'], ['core_router', 'Core Router'], ['edge_router', 'Edge Router'],
@@ -17,7 +18,7 @@ const KINDS = {
 };
 const PAGES = [['all', 'All Devices', '/app/network'], ['routers_main', 'Main Routers', '/app/network/main-routers'], ['routers_secondary', 'Secondary Routers', '/app/network/secondary-routers'],
   ['aps', 'Access Points', '/app/network/access-points'], ['wireless', 'Wireless Devices', '/app/network/wireless'], ['switches', 'Switches', '/app/network/switches'], ['fiber', 'Fiber Devices', '/app/network/fiber'],
-  ['topology', 'Network Topology', '/app/network/topology'], ['discovery', 'Device Discovery', '/app/network/discovery'], ['groups', 'Device Groups', '/app/network/groups'],
+  ['topology', 'Network Topology', '/app/network/topology'], ['discovery', 'Device Discovery', '/app/network/discovery'], ['rlog', 'Router Log', '/app/network/router-log'], ['groups', 'Device Groups', '/app/network/groups'],
   ['alerts', 'Device Alerts', '/app/network/alerts'], ['logs', 'Device Activity Logs', '/app/network/logs'],
   ['rusers', 'Router Users', '/app/network/router-users'], ['sessions', 'Live Sessions', '/app/network/sessions'], ['cmds', 'Router Commands', '/app/network/commands'], ['rsync', 'Cloud Sync', '/app/network/sync'], ['caps', 'Router Capabilities', '/app/network/capabilities']];
 const MAC = /^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/;
@@ -30,6 +31,7 @@ function init(h, P) {
 
   const encrypt = h.S.enc, decrypt = h.S.dec;
   const RK = makeKeys(q, q1, run, encrypt, decrypt);
+  const RL = makeLog(q, q1, run);
 
   const catLabel = (d, t) => { const c = CATS.find((x) => x[0] === d.category); return c ? t(c[1]) : String(d.category).replace(/^custom:/, ''); };
   // status is derived ONLY from heartbeat results: never "online" just because a record exists
@@ -256,7 +258,7 @@ ${live ? `<details${open ? ' open' : ''}><summary>${t('Show the install line')}<
 <p><button class="btn" type="button" onclick="var e=document.getElementById('mb${k.id}');e.select();navigator.clipboard&&navigator.clipboard.writeText(e.value);this.textContent='${esc(t('Copied'))}'">${t('Copy Script 2')}</button></p>
 <details><summary>${t('Show the full script (about')} ${(INST.fullScript(base, RK.plain(cid, k.id)).length / 1024).toFixed(1)} KB)</summary><textarea readonly rows="14" style="width:100%;font-family:monospace;direction:ltr;text-align:left" onfocus="this.select()">${esc(INST.fullScript(base, RK.plain(cid, k.id)))}</textarea></details>` : `<p class="mut">${t('This key no longer works. Create a new install line below.')}</p>`}
 ${k.state === 'revoked' ? '' : `<form method="post" action="/app/network/connect/revoke" onsubmit="return confirm('${esc(t('This install line will stop working immediately. Continue?'))}')">${csrfField(c)}<input type="hidden" name="id" value="${k.id}"><button class="btn sec">${t('Revoke this key')}</button></form>`}</div>`; }).join('');
-    return page(c, 'Connect MikroTik', sub(req, 'discovery', `${linkCard(cid, t)}<div class="card"><h3>${t('Connect your MikroTik (automatic)')}</h3>
+    return page(c, 'Connect MikroTik', sub(req, 'discovery', `${linkCard(cid, t)}${(() => { const pr = RL.list(cid, 20).filter((r) => r.level !== 'info').slice(0, 3); return pr.length || RL.stalled(cid) ? `<div class="flash warn"><b>${t('Router problems')}</b>${RL.stalled(cid) ? `<br>${t('The router downloaded the install file but has not registered yet. Look at the terminal output on the router (DNS, internet, device-mode, key), then paste the install line again.')}` : ''}${pr.map((r) => `<br>${esc(r.created_at)}: ${esc(t(r.msg))}`).join('')}<br><a href="/app/network/router-log">${t('Open the router log')}</a></div>` : ''; })()}<div class="card"><h3>${t('Connect your MikroTik (automatic)')}</h3>
 <ol><li>${t('Type a name for the router and press Create install line.')}</li><li>${t('Open WinBox or SSH, open New Terminal, paste the line and press Enter once.')}</li><li>${t('The terminal prints the checks. LINKED OK means the router is registered; if it prints FAILED, it also prints the reason and the fix. The status above turns green within a minute.')}</li></ol>
 <form method="post" action="/app/network/connect/new">${csrfField(c)}<input name="name" maxlength="60" required placeholder="${esc(t('Router name'))}" style="min-width:220px"> <button class="btn">${t('Create install line')}</button></form>
 <p class="mut">${t('Each router gets its own random key. A key links to the first router that uses it and is refused on any other router. An unused key expires after a few days.')} ${t('Devices registered so far')}: ${n}. ${t('Works on RouterOS 6 and 7. The router needs internet access. The platform cannot reach private networks, so the router calls the platform, never the other way round.')}</p></div>${cards}
@@ -323,13 +325,15 @@ ${k.state === 'revoked' ? '' : `<form method="post" action="/app/network/connect
     if (['suspended', 'expired', 'cancelled'].includes(co.status) || !P.hasModule(co, 'network')) return res.status(403).type('text').send('not allowed');
     if (tooMany('co:' + co.id, 30)) return res.status(429).type('text').send('slow down');
     const cid = co.id, mac = txt(kv.mac, 17);
-    if (!RK.bind(own.rk, txt(kv.serial, 60), mac)) return res.status(403).type('text').send('this key belongs to another router');
+    if (!RK.bind(own.rk, txt(kv.serial, 60), mac)) { RL.add(cid, null, 'warn', 'key_other_router', 'A different router tried to use a key that is already linked to another router. It was refused. Create a new install line for the new router.'); return res.status(403).type('text').send('this key belongs to another router'); }
     const hadRouter = q1("SELECT COUNT(*) AS n FROM devices WHERE company_id=? AND category IN ('main_router','core_router','edge_router')", cid).n;
     const self = { name: txt(kv.name, 80) || 'MikroTik', model: txt(kv.board, 80), firmware: txt(kv.version, 60), serial: txt(kv.serial, 60), mac, ip: String(req.ip || '').replace(/^::ffff:/, '').slice(0, 45), cat: hadRouter ? 'secondary_router' : 'main_router' };
     const existing = mac && MACRE.test(mac) ? q1('SELECT category FROM devices WHERE company_id=? AND mac=?', cid, mac.toUpperCase()) : null;
     if (existing) self.cat = existing.category;
     const id = upsert(cid, self, true);
-    if (id === null) return res.status(403).type('text').send('plan limit reached');
+    if (id === null) { RL.add(cid, null, 'error', 'plan_limit', 'The router could not register: the plan device limit is reached.'); return res.status(403).type('text').send('plan limit reached'); }
+    const waiting = RL.stalled(cid);
+    RL.add(cid, id, 'info', 'registered', `Router registered or refreshed: ${self.name}${self.firmware ? ' (RouterOS ' + self.firmware + ')' : ''}.`, waiting ? 1 : 360);
     let added = 0; const nbSeen = [];
     for (const rec of txt(kv.nb, 4000).split(';').slice(0, 50)) {
       const [nm, nid, plat, addr] = rec.split('|');
@@ -369,6 +373,11 @@ ${k.state === 'revoked' ? '' : `<form method="post" action="/app/network/connect
   app.post('/app/network/alerts/:id/ack', needAdmin, gate, (req, res) => {
     run('UPDATE device_alerts SET ack=1 WHERE id=? AND company_id=?', Number(req.params.id), req.user.company_id);
     go(res, '/app/network/alerts', 'ok', req.i.t('Updated'));
+  });
+  app.get('/app/network/router-log', needAdmin, gate, (req, res) => {
+    const t = req.i.t, c = ctx(req), cid = req.user.company_id, rows = RL.list(cid, 100), LV = { info: 'ok', warn: 'warn', error: 'err' };
+    res.send(page(c, 'Router Log', sub(req, 'rlog', `<div class="card"><p class="mut">${t('What your router reported to MikroCloud: install steps, registration and command results. Errors are shown in red. The router can only report what it manages to send, so an empty log does not prove the router is fine.')}</p>${RL.stalled(cid) ? `<div class="flash warn">${t('The router downloaded the install file but has not registered yet. Look at the terminal output on the router (DNS, internet, device-mode, key), then paste the install line again.')}</div>` : ''}</div>
+<div class="card tbl" data-autorefresh="1"><table><tr><th>${t('Time')}</th><th>${t('Level')}</th><th>${t('Router')}</th><th>${t('Detail')}</th></tr>${rows.map((r) => `<tr><td>${esc(r.created_at)}</td><td><span class="badge" style="${r.level === 'error' ? 'background:#fee2e2;color:#991b1b' : r.level === 'warn' ? 'background:#fef3c7;color:#92400e' : ''}">${esc(t(r.level))}</span></td><td>${esc(r.device || '-')}</td><td>${esc(t(r.msg))}</td></tr>`).join('') || `<tr><td colspan="4" class="mut">-</td></tr>`}</table></div>`)));
   });
   app.get('/app/network/logs', needAdmin, gate, (req, res) => {
     const t = req.i.t, c = ctx(req), s = clean(req.query.q, 60);

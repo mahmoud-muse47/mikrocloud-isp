@@ -1,4 +1,11 @@
 module.exports = {
+  'Router Log': 'سجل الراوتر', 'Router problems': 'مشاكل الراوتر', 'Open the router log': 'افتح سجل الراوتر', 'Level': 'المستوى', 'Router': 'الراوتر', 'info': 'معلومة', 'warn': 'تحذير', 'error': 'خطأ',
+  'What your router reported to MikroCloud: install steps, registration and command results. Errors are shown in red. The router can only report what it manages to send, so an empty log does not prove the router is fine.': 'اللي الراوتر بلّغ بيه MikroCloud: خطوات التركيب والتسجيل ونتائج الأوامر. الأخطاء بتظهر بالأحمر. الراوتر بيبلّغ بس باللي يقدر يبعته، فالسجل الفاضي مش معناه إن الراوتر سليم.',
+  'The router downloaded the install file but has not registered yet. Look at the terminal output on the router (DNS, internet, device-mode, key), then paste the install line again.': 'الراوتر نزّل ملف التركيب بس لسه ما سجّلش. بص على اللي ظهر في التيرمنال على الراوتر (DNS، الإنترنت، device-mode، المفتاح) وبعدين الصق سطر التركيب تاني.',
+  'The install file was downloaded but could not run on the router. Paste the install line again and read the terminal output.': 'ملف التركيب اتنزل بس ماقدرش يشتغل على الراوتر. الصق سطر التركيب تاني واقرأ اللي بيظهر في التيرمنال.',
+  'The router could not download the install file. Check internet, DNS (/ip dns), the router clock and /system device-mode.': 'الراوتر ماقدرش ينزّل ملف التركيب. اتأكد من الإنترنت وDNS والساعة وdevice-mode.',
+  'A different router tried to use a key that is already linked to another router. It was refused. Create a new install line for the new router.': 'راوتر تاني حاول يستخدم مفتاح مرتبط براوتر غيره. اترفض. اعمل سطر تثبيت جديد للراوتر الجديد.',
+  'The router could not register: the plan device limit is reached.': 'الراوتر ماقدرش يتسجل: وصلت للحد الأقصى للأجهزة في الباقة.',
   'Connect MikroTik': 'ربط مايكروتك',
   'Script 1 (full install)': 'السكربت 1 (التركيب الكامل)', 'Script 2 (alternative, short)': 'السكربت 2 (البديل المختصر)', 'Copy Script 2': 'نسخ السكربت 2',
   'Separate from Script 1. Copy it, paste it into the MikroTik terminal and press Enter once. It replaces the agent named mikrocloud, so use Script 1 or Script 2 on a router, not both.': 'منفصل عن السكربت 1. انسخه وحطه في تيرمنال المايكروتك واضغط Enter مرة واحدة. بيستبدل الأجنت اللي اسمه mikrocloud، فاستخدم السكربت 1 أو 2 على الراوتر، مش الاتنين.',
