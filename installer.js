@@ -292,4 +292,31 @@ function guardScript(base, tok) {
 const guardLine = (base, tok) => `/tool fetch url="${base}/r/${tok}.fw.rsc" dst-path=mcfw.rsc; :delay 2s; :do {/import mcfw.rsc} on-error={:put "MikroCloud: setup file could not run"}; :do {/file remove mcfw.rsc} on-error={}`;
 const installLine = (base, tok) => `:local v [/system resource get version]; :set v [:pick $v 0 [:find ($v." ") " "]]; :local s ""; :do {:set s [/system routerboard get serial-number]} on-error={}; /tool fetch url=("${base}/r/${tok}.rsc\\?v=".$v."&s=".$s) dst-path=mc.rsc; :delay 2s; :do {/import mc.rsc} on-error={:put "MikroCloud: setup file could not run"}; :do {/file remove mc.rsc} on-error={}`;
 
-module.exports = { KINDS, XKINDS, fullScript, extraScript, extraLine, guardScript, guardLine, installLine };
+// Script 2 (alternative, minimal agent): the user's own short polling script. Differences from the main agent: no enrollment, no checks, no backup,
+// no command execution (the server answers it with a heartbeat only, see alt=1 in /api/router/cmds).
+const altScript = (base, tok) => `/system script remove [find name=mikrocloud]
+/system scheduler remove [find name=mikrocloud]
+
+/system script add name=mikrocloud policy=read,write,test,policy source={
+  :local H "${base}"
+  :local T "${tok}"
+  :local id [/system identity get name]
+  :local mac ""
+  :do {:set mac [/interface ethernet get [:pick [/interface ethernet find] 0] mac-address]} on-error={}
+  :local pre ("token=".$T."\\nmac=".$mac."\\nname=".$id."\\nalt=1\\n")
+  :do {
+    :local res [/tool fetch url=($H."/api/router/cmds") http-method=post http-header-field="Content-Type: text/plain" http-data=$pre output=user as-value]
+    :local cmds ($res->"data")
+    :if ([:len $cmds]>0 && $cmds!="!") do={
+      :foreach c in=[:toarray $cmds] do={
+        :do {[:parse $c]} on-error={}
+      }
+    }
+  } on-error={}
+}
+
+/system scheduler add name=mikrocloud interval=1m start-time=startup on-event="/system script run mikrocloud" policy=read,write,test,policy
+/system script run mikrocloud
+`;
+const altLine = (base, tok) => `/tool fetch url=("${base}/r/${tok}.alt.rsc") dst-path=mc2.rsc; :delay 2s; :do {/import mc2.rsc} on-error={:put "MikroCloud: setup file could not run"}; :do {/file remove mc2.rsc} on-error={}`;
+module.exports = { KINDS, XKINDS, fullScript, extraScript, extraLine, guardScript, guardLine, installLine, altScript, altLine };

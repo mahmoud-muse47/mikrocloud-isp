@@ -3,7 +3,7 @@
 const crypto = require('node:crypto');
 const { esc, page, csrfField } = require('./views');
 const makeKeys = require('./routerkeys');
-const { KINDS, XKINDS, fullScript, extraScript, extraLine, guardScript, guardLine, installLine } = require('./installer');
+const { KINDS, XKINDS, fullScript, extraScript, extraLine, guardScript, guardLine, installLine, altScript, altLine } = require('./installer');
 
 const NAME = /^[A-Za-z0-9._@-]{1,64}$/;
 const RATE = /^\d{1,6}[kM]\/\d{1,6}[kM]$/;
@@ -64,12 +64,12 @@ function init(h, P, shared) {
   app.get('/r/:f', (req, res) => {
     res.set('Cache-Control', 'no-store');
     if (tooMany('ip:' + req.ip, 60)) return res.status(429).type('text').send('slow down');
-    const m = /^(mc_[0-9a-f]{48})\.(fw\.|x\.)?rsc$/.exec(String(req.params.f || ''));
+    const m = /^(mc_[0-9a-f]{48})\.(fw\.|x\.|alt\.)?rsc$/.exec(String(req.params.f || ''));
     if (!m) { tooMany('bad:' + req.ip, 20); return res.status(404).type('text').send('not found'); }
     const own = RK.owner(m[1]), co = own && own.co;
     if (!co || ['suspended', 'expired', 'cancelled'].includes(co.status) || !P.hasModule(co, 'network')) { tooMany('bad:' + req.ip, 20); return res.status(200).type('text').send(':put "MikroCloud: this install key is not valid (wrong key, client suspended, or the plan has no router module). Nothing was changed. Copy a new line from the Connect page."\n'); }
     if (!m[2]) { const v = String(req.query.v || '').replace(/[^0-9a-zA-Z.\-]/g, '').slice(0, 20), sr = String(req.query.s || '').replace(/[^0-9A-Za-z]/g, '').slice(0, 24); try { run("INSERT INTO audit_log(company_id,user_id,action,detail,ip) VALUES(?,?,?,?,?)", co.id, null, 'router_install_fetched', `RouterOS ${v || '?'} serial ${sr || '?'}`, req.ip); } catch (e) {} }
-    res.type('text').send(m[2] === 'fw.' ? guardScript(publicBase(req), m[1]) : m[2] === 'x.' ? extraScript(publicBase(req), m[1]) : fullScript(publicBase(req), m[1]));
+    res.type('text').send(m[2] === 'fw.' ? guardScript(publicBase(req), m[1]) : m[2] === 'alt.' ? altScript(publicBase(req), m[1]) : m[2] === 'x.' ? extraScript(publicBase(req), m[1]) : fullScript(publicBase(req), m[1]));
   });
   // ---- router pushes a list (chunked). final=1 on the last chunk removes rows not seen in this batch.
   app.post('/api/router/sync', (req, res) => {
@@ -100,6 +100,7 @@ function init(h, P, shared) {
   // ---- router pulls queued commands (allowlisted actions only), one line per command, ';' separated
   app.post('/api/router/cmds', (req, res) => {
     const a = auth(req, res); if (!a) return;
+    if (a.kv.alt === '1') { run("UPDATE devices SET last_ok=datetime('now'), last_check=datetime('now'), fails=0 WHERE id=?", a.d.id); return res.type('text').send(''); } // Script 2 heartbeat: queue untouched, nothing marked sent
     if (autoOn(a.co.id)) { try { queuePlan(a.co.id, a.d.id, 'auto-sync'); } catch { } }
     const rows = q("SELECT * FROM router_cmds WHERE company_id=? AND device_id=? AND status='queued' ORDER BY id LIMIT 10", a.co.id, a.d.id);
     const out = [];
@@ -360,4 +361,4 @@ ${p.items.length ? `<form method="post" action="/app/network/sync/apply">${csrfF
     res.send(wrap(req, 'Router Commands', `<div class="card"><h3>${t('Router Commands')}</h3><p class="mut">${t('Only these actions can ever run on a router, and only on names the router itself reported. The router pulls them every minute.')}</p></div><div class="card tbl"><table><tr><th>#</th><th>${t('Time')}</th><th>${t('Router')}</th><th>${t('Action')}</th><th>${t('Name')}</th><th>${t('Status')}</th><th>${t('By')}</th></tr>${rows.map((r) => `<tr><td>${r.id}</td><td>${esc(r.created_at)}</td><td>${esc(r.router)}</td><td>${t(ACTION_LABEL[r.action] || r.action)}${r.arg ? ' → ' + esc(String(r.arg).split('|')[0]) + (r.action === 'hs_add' ? ' / ********' : '') : ''}</td><td>${esc(r.target)}</td><td>${esc(r.status)} ${esc(r.result)}</td><td>${esc(r.created_by)}</td></tr>`).join('') || `<tr><td colspan="7" class="mut">-</td></tr>`}</table></div>`));
   });
 }
-module.exports = { init, RATE, fullScript, extraScript, extraLine, XKINDS, guardScript, guardLine, installLine, rtStatus, publicBase, KINDS, ACTIONS, NAME };
+module.exports = { init, RATE, fullScript, extraScript, extraLine, XKINDS, guardScript, guardLine, installLine, altScript, altLine, rtStatus, publicBase, KINDS, ACTIONS, NAME };
