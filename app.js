@@ -350,7 +350,7 @@ ${field(t('Current password'), 'current', '', { type: 'password', req: true })}$
     const grp = (label, items) => `<details class="grp"${items.some(([, u]) => P0 === u || (u.length > 5 && P0.startsWith(u + '/')) || P0 === u) ? ' open' : ''}><summary>${t(label)}</summary>${items.map(([l, u]) => `<a href="${u}">${t(l)}</a>`).join('')}</details>`;
     const co0 = u.company_id ? q1('SELECT plan FROM companies WHERE id=?', u.company_id) : null, hm = (m) => !co0 || P.hasModule(co0, m);
     let h = `<a href="/app">${t('Dashboard')}</a>`;
-    if (can(u, 'customers.view')) h += can(u, 'customers.add') ? grp('Customers', [['Customers', '/app/customers'], ['Add', '/app/customers/new']]) : `<a href="/app/customers">${t('Customers')}</a>`;
+    if (can(u, 'customers.view')) h += `<a href="/app/customers">${t('Customers')}</a>`;
     if (u.role === 'company_admin') h += `<a href="/app/packages">${t('Packages')}</a>` + (hm('vouchers') ? grp('Cards', [['Cards overview', '/app/cards'], ['All cards', '/app/cards/list'], ['Expired cards', '/app/cards/expired'], ['Sales reports', '/app/cards/sales'], ['Distributors', '/app/cards/distributors'], ['Create cards', '/app/vouchers'], ['Card templates', '/app/vouchers/templates']]) : '') + (hm('reports') ? `<a href="/app/reports">${t('Reports')}</a>` : '') + `<a href="/app/notifications">${t('Notifications')}</a><a href="/app/finance">${t('Finance')}</a>` + (hm('network') ? `<a href="/app/network/discovery">${t('Connect MikroTik')}</a><a href="/app/network/hotspot-new">${t('Add Hotspot User')}</a>` + grp('Network Management', DEV_PAGES.map(([k, l, u2]) => [l, u2])) : '') + grp('My Subscription', [['My Subscription', '/app/subscription'], ['My payments', '/app/payments']]);
     if (can(u, 'audit.view')) h += `<a href="/app/audit">${t('Audit log')}</a>`;
     return h;
@@ -713,7 +713,7 @@ ${field(t('Subscription start'), 'sub_start', v.sub_start, { type: 'date' })}${f
     const qs = (p) => `?q=${encodeURIComponent(s)}&status=${st}&pay=${pay}&page=${p}`;
     res.send(page(c, 'Customers', `<div class="card"><form method="get" class="row"><div><input name="q" value="${esc(s)}" placeholder="${t('Search')}"></div>
 ${select(t('Status'), 'status', st, [['', t('All')], ['active', t('Active')], ['suspended', t('Suspended')]])}${select(t('Payment status'), 'pay', pay, [['', t('All')], ['paid', t('Paid')], ['unpaid', t('Unpaid')]])}
-<div style="padding-top:22px"><button>${t('Search')}</button> ${can(req.user, 'customers.add') ? `<a class="btn sec" href="/app/customers/new">${t('Add')}</a>` : ''} ${can(req.user, 'customers.export') ? `<a class="btn sec" href="/app/customers.csv">${t('Export')}</a>` : ''}</div></form></div>
+<div style="padding-top:22px"><button>${t('Search')}</button> ${can(req.user, 'customers.export') ? `<a class="btn sec" href="/app/customers.csv">${t('Export')}</a>` : ''}</div></form></div>
 <div class="card tbl"><table><tr><th>${t('Customer ID')}</th><th>${t('Full name')}</th><th>${t('Phone')}</th><th>${t('Package')}</th><th>${t('Status')}</th><th>${t('Payment status')}</th><th></th></tr>
 ${rows.map((r) => `<tr><td>${esc(r.code)}</td><td>${esc(r.full_name)}</td><td>${esc(r.phone)}</td><td>${esc(r.package)}</td><td>${badge(r.status, t)}</td><td>${badge(r.payment_status, t)}</td><td><a href="/app/customers/${r.id}">${t('View')}</a></td></tr>`).join('') || `<tr><td colspan="7">${t('No results')}</td></tr>`}</table>
 <div class="pager">${page_ > 1 ? `<a href="${qs(page_ - 1)}">${t('Previous')}</a>` : ''}<span class="mut">${total} | ${page_}/${Math.max(1, Math.ceil(total / per))}</span>${page_ * per < total ? `<a href="${qs(page_ + 1)}">${t('Next')}</a>` : ''}</div></div>`, nav(req)));
@@ -726,15 +726,11 @@ ${rows.map((r) => `<tr><td>${esc(r.code)}</td><td>${esc(r.full_name)}</td><td>${
     res.setHeader('Content-Disposition', 'attachment; filename="customers.csv"');
     res.send('\ufeff' + ['code,full_name,phone,whatsapp,email,address,package,username,sub_start,sub_end,payment_status,status', ...rows.map((r) => Object.values(r).map(cell).join(','))].join('\n'));
   });
-  app.get('/app/customers/new', needCompany, need('customers.add'), (req, res) => {
-    const t = req.i.t, c = ctx(req);
-    res.send(page(c, 'New customer', `<div class="card"><form method="post" action="/app/customers">${csrfField(c)}${custFields(t)}<p><button>${t('Save')}</button></p></form></div>`, nav(req)));
-  });
   app.post('/app/customers', needCompany, need('customers.add'), (req, res) => {
     const t = req.i.t, cid = req.user.company_id, v = custValues(req.body);
-    if (!v[0]) return go(res, '/app/customers/new', 'err', t('required'));
+    if (!v[0]) return go(res, '/app/customers', 'err', t('required'));
     for (const k of ['max_subscribers', req.body.service_type === 'hotspot' ? 'max_hotspot' : req.body.service_type === 'pppoe' ? 'max_pppoe' : null]) {
-      const r = k && P.checkLimit(cid, k); if (r) { audit(req, 'limit_blocked', k); return go(res, '/app/customers/new', 'err', P.limitMsg(t, r)); }
+      const r = k && P.checkLimit(cid, k); if (r) { audit(req, 'limit_blocked', k); return go(res, '/app/customers', 'err', P.limitMsg(t, r)); }
     }
     const last = q1('SELECT max(id) m FROM customers WHERE company_id=?', cid).m || 0;
     let code = `C${String(last + 1).padStart(5, '0')}`;
