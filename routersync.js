@@ -62,8 +62,9 @@ function init(h, P, shared) {
     res.set('Cache-Control', 'no-store');
     if (tooMany('ip:' + req.ip, 60)) return res.status(429).type('text').send('slow down');
     const m = /^(mc_[0-9a-f]{48})\.(fw\.|x\.)?rsc$/.exec(String(req.params.f || ''));
+    if (!m) { tooMany('bad:' + req.ip, 20); return res.status(404).type('text').send('not found'); }
     const co = m ? q1('SELECT * FROM companies WHERE enroll_hash=?', sha(m[1])) : null;
-    if (!co || ['suspended', 'expired', 'cancelled'].includes(co.status) || !P.hasModule(co, 'network')) { tooMany('bad:' + req.ip, 20); return res.status(404).type('text').send('not found'); }
+    if (!co || ['suspended', 'expired', 'cancelled'].includes(co.status) || !P.hasModule(co, 'network')) { tooMany('bad:' + req.ip, 20); return res.status(200).type('text').send(':put "MikroCloud: this install key is not valid (wrong key, client suspended, or the plan has no router module). Nothing was changed. Copy a new line from the Connect page."\n'); }
     if (!m[2]) { const v = String(req.query.v || '').replace(/[^0-9a-zA-Z.\-]/g, '').slice(0, 20), sr = String(req.query.s || '').replace(/[^0-9A-Za-z]/g, '').slice(0, 24); try { run("INSERT INTO audit_log(company_id,user_id,action,detail,ip) VALUES(?,?,?,?,?)", co.id, null, 'router_install_fetched', `RouterOS ${v || '?'} serial ${sr || '?'}`, req.ip); } catch (e) {} }
     res.type('text').send(m[2] === 'fw.' ? guardScript(publicBase(req), m[1]) : m[2] === 'x.' ? extraScript(publicBase(req), m[1]) : fullScript(publicBase(req), m[1]));
   });

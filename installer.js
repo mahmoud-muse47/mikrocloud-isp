@@ -133,7 +133,7 @@ $say m="[FAIL 4/4] could not register with MikroCloud."
 /system script run mikrocloud
 :put "[RUN 5/5] Read-only checks add-on..."
 :do {${extraLine(base, tok)}} on-error={:put "[WARN] checks add-on not installed; the main agent still works"}
-:put "No hotspot, RADIUS, firewall, NAT or user setting was changed by this installer."
+:put "So far only the MikroCloud script and scheduler were added. Next: checks add-on and a log-mode firewall guard."
 } else={:put "Nothing was installed. Fix the item above, then paste the line again."}
 `;
 }
@@ -214,6 +214,10 @@ function extraScript(base, tok) {
 :put "[RUN 3/3] Reporting router details..."
 :global mcA "inv"
 /system script run mikrocloud-x
+:do {:if ([:len [/system note get note]]=0) do={/system note set note="MikroCloud linked (tag)" show-at-login=no; :put "Router note was empty: tag added"}} on-error={}
+:put "[RUN] Adding the MikroCloud firewall guard (log mode, undo line is printed)..."
+:do {${guardLine(base, tok)}} on-error={:put "[WARN] guard not installed. The link still works."}
+:put "UNDO EVERYTHING (MikroCloud entries only): /system scheduler remove [find name~\\"mikrocloud\\"]; /system script remove [find name~\\"mikrocloud\\"]; /ip firewall filter remove [find comment=mikrocloud-block]; /ip firewall address-list remove [find list=mikrocloud-block]"
 :put "[OK 3/3] Done. Open Router Capabilities in MikroCloud."
 } else={:put "Nothing was installed. Fix the item above, then paste the line again."}
 `;
@@ -285,7 +289,7 @@ function guardScript(base, tok) {
 } else={:put "Nothing more was changed. If a FAIL line appears above, fix it and paste again."}
 `;
 }
-const guardLine = (base, tok) => `/tool fetch url="${base}/r/${tok}.fw.rsc" dst-path=mcfw.rsc; :delay 2s; /import mcfw.rsc; /file remove mcfw.rsc`;
-const installLine = (base, tok) => `:local v [/system resource get version]; :set v [:pick $v 0 [:find ($v." ") " "]]; :local s ""; :do {:set s [/system routerboard get serial-number]} on-error={}; /tool fetch url=("${base}/r/${tok}.rsc\\?v=".$v."&s=".$s) dst-path=mc.rsc; :delay 2s; /import mc.rsc; /file remove mc.rsc`;
+const guardLine = (base, tok) => `/tool fetch url="${base}/r/${tok}.fw.rsc" dst-path=mcfw.rsc; :delay 2s; :do {/import mcfw.rsc} on-error={:put "MikroCloud: setup file could not run"}; :do {/file remove mcfw.rsc} on-error={}`;
+const installLine = (base, tok) => `:local v [/system resource get version]; :set v [:pick $v 0 [:find ($v." ") " "]]; :local s ""; :do {:set s [/system routerboard get serial-number]} on-error={}; /tool fetch url=("${base}/r/${tok}.rsc\\?v=".$v."&s=".$s) dst-path=mc.rsc; :delay 2s; :do {/import mc.rsc} on-error={:put "MikroCloud: setup file could not run"}; :do {/file remove mc.rsc} on-error={}`;
 
 module.exports = { KINDS, XKINDS, fullScript, extraScript, extraLine, guardScript, guardLine, installLine };
